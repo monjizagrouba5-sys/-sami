@@ -35,30 +35,37 @@ FetchContent_Declare(
     GIT_SHALLOW TRUE
 )
 FetchContent_MakeAvailable(dobby)
+FetchContent_GetProperties(dobby SOURCE_DIR DOBBY_SRC_DIR POPULATED DOBBY_POPULATED)
 
-# ---- Patch Dobby Mach-O @PAGE/@PAGEOFF for Android ELF arm64-v8a ----
-if(ANDROID AND CMAKE_ANDROID_ARCH_ABI STREQUAL "arm64-v8a")
+# ---- Patch Dobby ClosureTrampolineARM64.cc for Android ELF arm64-v8a ----
+if(ANDROID AND CMAKE_ANDROID_ARCH_ABI STREQUAL "arm64-v8a" AND DOBBY_POPULATED)
     find_package(Python3 COMPONENTS Interpreter QUIET)
     if(Python3_Interpreter_FOUND)
         execute_process(
             COMMAND "${Python3_EXECUTABLE}" -c [=[
-import pathlib, re
-root = pathlib.Path(r"${dobby_SOURCE_DIR}")
-for p in root.rglob("*"):
-    if p.suffix not in {".cc", ".cpp", ".c", ".h", ".hpp", ".asm", ".s", ".S"}:
-        continue
-    try:
-        data = p.read_text(encoding="utf-8", errors="ignore")
-    except Exception:
-        continue
-    if "@PAGE" not in data and "@PAGEOFF" not in data:
-        continue
-    new = re.sub(r"adrp\s+(x\d+)\s*,\s*([A-Za-z0-9_]+)@PAGE", r"adrp \1, \2", data)
-    new = re.sub(r"add\s+(x\d+)\s*,\s*(x\d+)\s*,\s*([A-Za-z0-9_]+)@PAGEOFF", r"add \1, \2, :lo12:\3", new)
-    new = new.replace("@PAGEOFF", "").replace("@PAGE", "")
-    if new != data:
-        p.write_text(new, encoding="utf-8")
-]=]
+import pathlib, re, sys
+
+root = pathlib.Path(sys.argv[1])
+targets = list(root.rglob("ClosureTrampolineARM64.cc"))
+patched_files = 0
+
+for p in targets:
+    src = p.read_text(encoding="utf-8", errors="ignore")
+    orig = src
+
+    # Replace Mach-O @PAGE / @PAGEOFF inside inline asm strings
+    src = re.sub(r'adrp\s+(x\d+)\s*,\s*([^@\s"\\]+)@PAGE', r'adrp \1, \2', src)
+    src = re.sub(r'add\s+(x\d+)\s*,\s*(x\d+)\s*,\s*([^@\s"\\]+)@PAGEOFF', r'add \1, \2, :lo12:\3', src)
+    src = src.replace("@PAGEOFF", "").replace("@PAGE", "")
+
+    if src != orig:
+        p.write_text(src, encoding="utf-8")
+        patched_files += 1
+        print(f"[dobby-patch] patched {p}")
+
+if patched_files == 0:
+    print(f"[dobby-patch] no @PAGE/@PAGEOFF replaced in {len(targets)} ClosureTrampolineARM64.cc file(s)")
+]=] "${DOBBY_SRC_DIR}"
             RESULT_VARIABLE _dobby_patch_res
         )
     endif()
