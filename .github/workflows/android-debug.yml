@@ -66,20 +66,41 @@ jobs:
           ASM_FILE="/tmp/dobby-src/source/TrampolineBridge/ClosureTrampolineBridge/arm64/closure_bridge_arm64.asm"
           python3 - <<'PY'
           import pathlib, re
-          p = pathlib.Path("/tmp/dobby-src/source/TrampolineBridge/ClosureTrampolineBridge/arm64/closure_bridge_arm64.asm")
-          text = p.read_text(encoding="utf-8", errors="ignore")
 
-          text = re.sub(
-              r"adrp\s+([A-Za-z0-9_]+)\s*,\s*cdecl\(([^)]+)\)@PAGE",
-              r"adrp \1, cdecl(\2)",
-              text,
-          )
-          text = re.sub(
-              r"add\s+([A-Za-z0-9_]+)\s*,\s*([A-Za-z0-9_]+)\s*,\s*cdecl\(([^)]+)\)@PAGEOFF",
-              r"add \1, \2, :lo12:cdecl(\3)",
-              text,
-          )
-          p.write_text(text, encoding="utf-8")
+          root = pathlib.Path("/tmp/dobby-src")
+
+          # 1. Patch closure_bridge_arm64.asm Mach-O @PAGE/@PAGEOFF for Android ELF arm64-v8a
+          asm_path = root / "source/TrampolineBridge/ClosureTrampolineBridge/arm64/closure_bridge_arm64.asm"
+          if asm_path.exists():
+              text = asm_path.read_text(encoding="utf-8", errors="ignore")
+              text = re.sub(
+                  r"adrp\s+([A-Za-z0-9_]+)\s*,\s*cdecl\(([^)]+)\)@PAGE",
+                  r"adrp \1, cdecl(\2)",
+                  text,
+              )
+              text = re.sub(
+                  r"add\s+([A-Za-z0-9_]+)\s*,\s*([A-Za-z0-9_]+)\s*,\s*cdecl\(([^)]+)\)@PAGEOFF",
+                  r"add \1, \2, :lo12:cdecl(\3)",
+                  text,
+              )
+              asm_path.write_text(text, encoding="utf-8")
+
+          # 2. Patch ProcessRuntime.cc
+          for path in root.rglob("ProcessRuntime.cc"):
+              print(f"Patching: {path}")
+              content = path.read_text(encoding="utf-8", errors="ignore")
+              content = content.replace("a.start < b.start", "a.start() < b.start()")
+              content = content.replace("load_address", "address")
+              path.write_text(content, encoding="utf-8")
+
+          # 3. Patch os_arch_features.h
+          for path in root.rglob("os_arch_features.h"):
+              print(f"Patching header: {path}")
+              content = path.read_text(encoding="utf-8", errors="ignore")
+              if "kReadExecute" in content and "#define kReadExecute" not in content:
+                  header_fix = "#ifndef kReadExecute\n#define kReadExecute (MemoryPermission::kReadExecute)\n#endif\n"
+                  content = header_fix + content
+              path.write_text(content, encoding="utf-8")
           PY
 
           set +e
