@@ -59,47 +59,51 @@ jobs:
       - name: Configure CMake once to populate _deps
         run: |
           rm -rf app/.cxx
-          ./gradlew :app:externalNativeBuildDebug --console=plain --warning-mode=none || true
+          ./gradlew :app:configureCMakeDebug[arm64-v8a] --console=plain --warning-mode=none || ./gradlew :app:externalNativeBuildDebug --console=plain --warning-mode=none || true
 
-      - name: Fix Dobby ARM64 ELF relocations
+      - name: Patch Dobby ARM64 ELF closure bridge and headers
         run: |
           python3 - <<'PY'
           import re
           from pathlib import Path
 
-          base = Path("app/.cxx")
-          if not base.exists():
+          dobby_dirs = [p for p in Path("app/.cxx").glob("**/dobby-src") if p.is_dir()]
+          if not dobby_dirs:
+              print("No dobby-src found")
               raise SystemExit(0)
 
-          patched = 0
-          for p in base.rglob("*"):
-              if not p.is_file() or p.stat().st_size > 2_000_000:
-                  continue
-              if p.suffix not in {".asm", ".s", ".S", ".c", ".cc", ".cpp", ".h", ".hpp"}:
-                  continue
-              try:
+          for dsrc in dobby_dirs:
+              # 1) Fix @PAGE / @PAGEOFF in ClosureTrampolineARM64.cc & asm templates
+              for p in dsrc.rglob("*"):
+                  if not p.is_file() or p.suffix not in {".cc", ".cpp", ".c", ".h", ".hpp", ".asm", ".s", ".S"}:
+                      continue
                   txt = p.read_text(encoding="utf-8", errors="ignore")
-              except Exception:
-                  continue
+                  orig = txt
 
-              new_txt = txt
-              # Fix Mach-O @PAGE / @PAGEOFF if still present
-              new_txt = re.sub(r"([A-Za-z0-9_]+)@PAGEOFF", r":lo12:\1", new_txt)
-              new_txt = re.sub(r"([A-Za-z0-9_]+)@PAGE", r"\1", new_txt)
+                  if "@PAGE" in txt or "@PAGEOFF" in txt:
+                      txt = re.sub(r"adrp\s+(x\d+),\s*([A-Za-z0-9_]+)@PAGE", r"adrp \1, \2", txt)
+                      txt = re.sub(r"add\s+(x\d+),\s*\1,\s*([A-Za-z0-9_]+)@PAGEOFF", r"add \1, \1, :lo12:\2", txt)
+                      txt = txt.replace("@PAGEOFF", "").replace("@PAGE", "")
 
-              # Fix broken ELF add <reg>, <reg>, <symbol> from previous strip
-              new_txt = re.sub(
-                  r"(\badd\s+(x\d+),\s*\2,\s*)([A-Za-z_][A-Za-z0-9_]*)\b",
-                  r"\1:lo12:\3",
-                  new_txt,
-              )
+                  if p.name == "os_arch_features.h" and "OSMemory" in txt and "memory/MemoryAllocator.h" not in txt:
+                      guard = (
+                          "#include <cstdint>\n"
+                          "#include <sys/mman.h>\n"
+                          "#include <unistd.h>\n"
+                          "namespace {\n"
+                          "struct OSMemory {\n"
+                          "  static size_t PageSize() { return (size_t)sysconf(_SC_PAGESIZE); }\n"
+                          "  static bool SetPermission(void* addr, size_t len, int prot) { return mprotect(addr, len, prot) == 0; }\n"
+                          "};\n"
+                          "constexpr int kReadExecute = PROT_READ | PROT_EXEC;\n"
+                          "}\n"
+                      )
+                      if "namespace OSMemory" not in txt and "struct OSMemory" not in txt:
+                          txt = guard + txt
 
-              if new_txt != txt:
-                  p.write_text(new_txt, encoding="utf-8")
-                  print(f"Patched {p}")
-                  patched += 1
-
-          print(f"Total patched files: {patched}")
+                  if txt != orig:
+                      p.write_text(txt, encoding="utf-8")
+                      print(f"Patched {p}")
           PY
 
       - name: Build Debug APK
