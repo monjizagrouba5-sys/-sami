@@ -61,23 +61,25 @@ jobs:
           rm -rf app/.cxx
           ./gradlew :app:configureCMakeDebug[arm64-v8a] --console=plain --warning-mode=none || ./gradlew :app:externalNativeBuildDebug --console=plain --warning-mode=none || true
 
-      - name: Clean conflicting OSMemory patch in Dobby
+      - name: Patch ClosureTrampolineARM64.cc for Android ELF
         run: |
           python3 - <<'PY'
-          import re
           from pathlib import Path
+          import re
 
-          for p in Path("app/.cxx").glob("**/dobby-src/common/os_arch_features.h"):
+          matches = list(Path("app/.cxx").glob("**/dobby-src/**/ClosureTrampolineARM64.cc"))
+          print("Found ClosureTrampolineARM64.cc:", matches)
+          for p in matches:
               txt = p.read_text(encoding="utf-8", errors="ignore")
-              cleaned = re.sub(
-                  r"#include <cstdint>.*?constexpr int kReadExecute = PROT_READ \| PROT_EXEC;\s*\}\s*\n",
-                  "",
-                  txt,
-                  flags=re.S,
-              )
-              if cleaned != txt:
-                  p.write_text(cleaned, encoding="utf-8")
-                  print(f"Cleaned {p}")
+              for i, line in enumerate(txt.splitlines(), 1):
+                  if "@PAGE" in line or "closure_bridge_arm64" in line:
+                      print(f"{p}:{i}: {line}")
+              orig = txt
+              txt = re.sub(r"([A-Za-z0-9_]+)@PAGEOFF", r":lo12:\1", txt)
+              txt = re.sub(r"([A-Za-z0-9_]+)@PAGE", r"\1", txt)
+              if txt != orig:
+                  p.write_text(txt, encoding="utf-8")
+                  print(f"Patched {p}")
           PY
 
       - name: Build Debug APK
@@ -86,31 +88,4 @@ jobs:
           ./gradlew :app:assembleDebug --console=plain --warning-mode=none > build.log 2>&1
           EXIT_CODE=$?
           if [ $EXIT_CODE -ne 0 ]; then
-            echo "::group::FIRST REAL FAILURE"
-            grep -n -C 4 -E "FAILED:|fatal error:|error:|undefined reference|CMake Error|Execution failed|FAILURE:|ninja: build stopped" build.log | head -n 120
-            echo "::endgroup::"
-            echo "::group::LAST 80 LINES OF BUILD LOG"
-            tail -n 80 build.log
-            echo "::endgroup::"
-            exit $EXIT_CODE
-          fi
-
-      - name: Upload build.log on failure
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: gradle-build-log
-          path: build.log
-
-      - name: Verify arm64-v8a native library inside APK
-        run: |
-          APK=$(find app/build/outputs/apk/debug -name "*.apk" | head -n 1)
-          echo "APK: $APK"
-          unzip -l "$APK" | grep -E "lib/arm64-v8a/.*\.so"
-          sha256sum "$APK"
-
-      - name: Upload APK Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: eni-oxide-overlay-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+            echo "::group::FIRST
