@@ -20,56 +20,16 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(imgui)
 
-# ---- Dobby ----
-set(DOBBY_DEBUG OFF CACHE BOOL "" FORCE)
-set(DOBBY_GENERATE_SHARED OFF CACHE BOOL "" FORCE)
-set(DOBBY_BUILD_EXAMPLE OFF CACHE BOOL "" FORCE)
-set(DOBBY_BUILD_TEST OFF CACHE BOOL "" FORCE)
-set(NEAR_BRANCH_TRAMPOLINE ON CACHE BOOL "" FORCE)
-set(FULL_FLOATING_POINT_REGISTER_TRAMPOLINE ON CACHE BOOL "" FORCE)
-
-FetchContent_Declare(
-    dobby
-    GIT_REPOSITORY https://github.com/jmpews/Dobby.git
-    GIT_TAG master
-    GIT_SHALLOW TRUE
-)
-FetchContent_MakeAvailable(dobby)
-FetchContent_GetProperties(dobby SOURCE_DIR DOBBY_SRC_DIR POPULATED DOBBY_POPULATED)
-
-# ---- Patch Dobby ClosureTrampolineARM64.cc for Android ELF arm64-v8a ----
-if(ANDROID AND CMAKE_ANDROID_ARCH_ABI STREQUAL "arm64-v8a" AND DOBBY_POPULATED)
-    find_package(Python3 COMPONENTS Interpreter QUIET)
-    if(Python3_Interpreter_FOUND)
-        execute_process(
-            COMMAND "${Python3_EXECUTABLE}" -c [=[
-import pathlib, re, sys
-
-root = pathlib.Path(sys.argv[1])
-targets = list(root.rglob("ClosureTrampolineARM64.cc"))
-patched_files = 0
-
-for p in targets:
-    src = p.read_text(encoding="utf-8", errors="ignore")
-    orig = src
-
-    # Replace Mach-O @PAGE / @PAGEOFF inside inline asm strings
-    src = re.sub(r'adrp\s+(x\d+)\s*,\s*([^@\s"\\]+)@PAGE', r'adrp \1, \2', src)
-    src = re.sub(r'add\s+(x\d+)\s*,\s*(x\d+)\s*,\s*([^@\s"\\]+)@PAGEOFF', r'add \1, \2, :lo12:\3', src)
-    src = src.replace("@PAGEOFF", "").replace("@PAGE", "")
-
-    if src != orig:
-        p.write_text(src, encoding="utf-8")
-        patched_files += 1
-        print(f"[dobby-patch] patched {p}")
-
-if patched_files == 0:
-    print(f"[dobby-patch] no @PAGE/@PAGEOFF replaced in {len(targets)} ClosureTrampolineARM64.cc file(s)")
-]=] "${DOBBY_SRC_DIR}"
-            RESULT_VARIABLE _dobby_patch_res
-        )
-    endif()
+# ---- Prebuilt Dobby (IMPORTED) ----
+set(DOBBY_PREBUILT_LIB "${CMAKE_CURRENT_SOURCE_DIR}/libs/${ANDROID_ABI}/libdobby.a")
+if(NOT EXISTS "${DOBBY_PREBUILT_LIB}")
+    message(FATAL_ERROR "Missing prebuilt Dobby library: ${DOBBY_PREBUILT_LIB}")
 endif()
+
+add_library(dobby STATIC IMPORTED)
+set_target_properties(dobby PROPERTIES
+    IMPORTED_LOCATION "${DOBBY_PREBUILT_LIB}"
+)
 
 # ---- Sources ----
 set(MENU_SOURCES
