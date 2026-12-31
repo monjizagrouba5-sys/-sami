@@ -1,10 +1,15 @@
-
-// ================================================================================
-// TG Links: bot=t.me/imguisource_bot main=t.me/ImGui_Source_FIXNEY extra=t.me/il2cpp_src
-// ================================================================================
-
 #pragma once
 
-// All hook installation entry points are declared in features.hpp:
-//   install_il2cpp_hooks(), install_gl_hook(), install_vk_hooks().
-// This header exists for hook-internal helper declarations.
+#include <stdbool.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+void oxide_hook_init(void);
+bool oxide_hook_install(void *target, void *replacement, void **orig_out);
+void oxide_hook_remove_all(void);
+
+#ifdef __cplusplus
+}
+#endif
