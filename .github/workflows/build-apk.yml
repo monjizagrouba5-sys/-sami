@@ -60,32 +60,45 @@ jobs:
         run: |
           rm -rf app/.cxx
           ./gradlew :app:externalNativeBuildDebug --console=plain --warning-mode=none || true
-          grep -rn "common_closure_bridge_handler" app/.cxx || true
 
-      - name: Patch Dobby ARM64 @PAGE in fetched sources
+      - name: Fix Dobby ARM64 ELF relocations
         run: |
           python3 - <<'PY'
+          import re
           from pathlib import Path
 
           base = Path("app/.cxx")
           if not base.exists():
-              print("No app/.cxx directory yet")
               raise SystemExit(0)
 
           patched = 0
           for p in base.rglob("*"):
               if not p.is_file() or p.stat().st_size > 2_000_000:
                   continue
+              if p.suffix not in {".asm", ".s", ".S", ".c", ".cc", ".cpp", ".h", ".hpp"}:
+                  continue
               try:
                   txt = p.read_text(encoding="utf-8", errors="ignore")
               except Exception:
                   continue
-              if "common_closure_bridge_handler@PAGE" in txt or "@PAGEOFF" in txt:
-                  new_txt = txt.replace("@PAGEOFF", "").replace("@PAGE", "")
-                  if new_txt != txt:
-                      p.write_text(new_txt, encoding="utf-8")
-                      print(f"Patched {p}")
-                      patched += 1
+
+              new_txt = txt
+              # Fix Mach-O @PAGE / @PAGEOFF if still present
+              new_txt = re.sub(r"([A-Za-z0-9_]+)@PAGEOFF", r":lo12:\1", new_txt)
+              new_txt = re.sub(r"([A-Za-z0-9_]+)@PAGE", r"\1", new_txt)
+
+              # Fix broken ELF add <reg>, <reg>, <symbol> from previous strip
+              new_txt = re.sub(
+                  r"(\badd\s+(x\d+),\s*\2,\s*)([A-Za-z_][A-Za-z0-9_]*)\b",
+                  r"\1:lo12:\3",
+                  new_txt,
+              )
+
+              if new_txt != txt:
+                  p.write_text(new_txt, encoding="utf-8")
+                  print(f"Patched {p}")
+                  patched += 1
+
           print(f"Total patched files: {patched}")
           PY
 
