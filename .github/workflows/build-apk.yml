@@ -62,8 +62,8 @@ jobs:
           ./gradlew :app:assembleDebug --console=plain --warning-mode=none 2>&1 | tee build.log
           EXIT_CODE=$?
           if [ $EXIT_CODE -ne 0 ]; then
-            echo "===== ROOT CAUSE ====="
-            grep -nE "^FAILURE:|> Task :|Caused by:|error:|Error:|Could not|No such file|Plugin .* was not found" build.log | head -n 50
+            echo "===== NINJA / COMPILER ERRORS ====="
+            grep -nE "FAILED:|fatal error:|error:|undefined reference|ninja: build stopped|FAILURE:|Caused by:" build.log | head -n 60
             exit $EXIT_CODE
           fi
 
