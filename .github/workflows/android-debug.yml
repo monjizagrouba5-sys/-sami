@@ -68,14 +68,15 @@ jobs:
           import pathlib, re
           p = pathlib.Path("/tmp/dobby-src/source/TrampolineBridge/ClosureTrampolineBridge/arm64/closure_bridge_arm64.asm")
           text = p.read_text(encoding="utf-8", errors="ignore")
+
           text = re.sub(
-              r"adrp\s+x17\s*,\s*common_closure_bridge_handler(?:@PAGE)?",
-              "adrp x17, common_closure_bridge_handler",
+              r"adrp\s+([A-Za-z0-9_]+)\s*,\s*cdecl\(([^)]+)\)@PAGE",
+              r"adrp \1, cdecl(\2)",
               text,
           )
           text = re.sub(
-              r"add\s+x17\s*,\s*x17\s*,\s*common_closure_bridge_handler(?:@PAGEOFF)?",
-              "add x17, x17, :lo12:common_closure_bridge_handler",
+              r"add\s+([A-Za-z0-9_]+)\s*,\s*([A-Za-z0-9_]+)\s*,\s*cdecl\(([^)]+)\)@PAGEOFF",
+              r"add \1, \2, :lo12:cdecl(\3)",
               text,
           )
           p.write_text(text, encoding="utf-8")
