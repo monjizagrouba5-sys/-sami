@@ -23,13 +23,15 @@ FetchContent_MakeAvailable(imgui)
 # ---- ShadowHook (Prefab via Gradle/Maven) ----
 find_package(shadowhook REQUIRED CONFIG)
 
-# ---- Sources ----
+# ---- Collect all C/C++ sources under src/ ----
+file(GLOB_RECURSE PROJECT_CPP_SOURCES CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cc"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/*.c"
+)
+
 set(MENU_SOURCES
-    src/entry.cpp
-    src/hooks.cpp
-    src/menu.cpp
-    src/render_gl.cpp
-    src/vk_overlay.cpp
+    ${PROJECT_CPP_SOURCES}
     ${imgui_SOURCE_DIR}/imgui.cpp
     ${imgui_SOURCE_DIR}/imgui_draw.cpp
     ${imgui_SOURCE_DIR}/imgui_tables.cpp
@@ -39,10 +41,14 @@ set(MENU_SOURCES
     ${imgui_SOURCE_DIR}/backends/imgui_impl_vulkan.cpp
 )
 
+list(REMOVE_DUPLICATES MENU_SOURCES)
+
 add_library(menu SHARED ${MENU_SOURCES})
 
 target_include_directories(menu PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
     ${imgui_SOURCE_DIR}
     ${imgui_SOURCE_DIR}/backends
 )
