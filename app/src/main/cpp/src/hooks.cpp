@@ -1,7 +1,6 @@
-#include "hooks.h"
-
 #include <android/log.h>
 #include <shadowhook.h>
+#include <stdbool.h>
 #include <cstdint>
 
 #define HOOK_LOG_TAG "OxideShadowHook"
@@ -30,14 +29,12 @@ void oxide_hook_init(void) {
     if (g_shadowhook_initialized) {
         return;
     }
-    const int mode = SHADOWHOOK_MODE_SHARED;
-    const bool debug = false;
-    const int result = shadowhook_init(mode, debug);
-    if (result == 0) {
+    const int result = shadowhook_init(SHADOWHOOK_MODE_SHARED, false);
+    if (result == 0 || result == 1) {
         g_shadowhook_initialized = true;
-        HOOK_LOGI("ShadowHook initialized (shared mode)");
+        HOOK_LOGI("ShadowHook initialized (rc=%d)", result);
     } else {
-        HOOK_LOGE("ShadowHook init failed with code: %d", result);
+        HOOK_LOGE("ShadowHook init failed with code: %d (errno=%d)", result, shadowhook_get_errno());
     }
 }
 
@@ -57,8 +54,7 @@ bool oxide_hook_install(void *target, void *replacement, void **orig_out) {
     void *orig_fn = nullptr;
     void *stub = shadowhook_hook_func_addr(target, replacement, &orig_fn);
     if (stub == nullptr) {
-        const int err = shadowhook_get_errno();
-        HOOK_LOGE("shadowhook_hook_func_addr failed for %p (errno=%d)", target, err);
+        HOOK_LOGE("shadowhook_hook_func_addr failed for %p (errno=%d)", target, shadowhook_get_errno());
         return false;
     }
 
