@@ -58,18 +58,35 @@ jobs:
 
       - name: Build Debug APK
         run: |
-          set -o pipefail
+          set +e
           ./gradlew :app:assembleDebug --console=plain --warning-mode=none > build.log 2>&1
           EXIT_CODE=$?
           if [ $EXIT_CODE -ne 0 ]; then
-            echo "===== FIRST REAL FAILURE ====="
-            grep -n -C 5 -E "FAILED:|fatal error:|error:|undefined reference|CMake Error|FAILURE:" build.log | head -n 80
-            echo "===== TAIL ====="
-            tail -n 35 build.log
+            echo "::group::FIRST REAL FAILURE"
+            grep -n -C 4 -E "FAILED:|fatal error:|error:|undefined reference|CMake Error|Execution failed|FAILURE:|ninja: build stopped" build.log | head -n 120
+            echo "::endgroup::"
+            echo "::group::LAST 80 LINES OF BUILD LOG"
+            tail -n 80 build.log
+            echo "::endgroup::"
             exit $EXIT_CODE
           fi
+
+      - name: Upload build.log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gradle-build-log
+          path: build.log
 
       - name: Verify arm64-v8a native library inside APK
         run: |
           APK=$(find app/build/outputs/apk/debug -name "*.apk" | head -n 1)
-          echo "APK
+          echo "APK: $APK"
+          unzip -l "$APK" | grep -E "lib/arm64-v8a/.*\.so"
+          sha256sum "$APK"
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: eni-oxide-overlay-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
