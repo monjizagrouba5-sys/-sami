@@ -61,49 +61,23 @@ jobs:
           rm -rf app/.cxx
           ./gradlew :app:configureCMakeDebug[arm64-v8a] --console=plain --warning-mode=none || ./gradlew :app:externalNativeBuildDebug --console=plain --warning-mode=none || true
 
-      - name: Patch Dobby ARM64 ELF closure bridge and headers
+      - name: Clean conflicting OSMemory patch in Dobby
         run: |
           python3 - <<'PY'
           import re
           from pathlib import Path
 
-          dobby_dirs = [p for p in Path("app/.cxx").glob("**/dobby-src") if p.is_dir()]
-          if not dobby_dirs:
-              print("No dobby-src found")
-              raise SystemExit(0)
-
-          for dsrc in dobby_dirs:
-              # 1) Fix @PAGE / @PAGEOFF in ClosureTrampolineARM64.cc & asm templates
-              for p in dsrc.rglob("*"):
-                  if not p.is_file() or p.suffix not in {".cc", ".cpp", ".c", ".h", ".hpp", ".asm", ".s", ".S"}:
-                      continue
-                  txt = p.read_text(encoding="utf-8", errors="ignore")
-                  orig = txt
-
-                  if "@PAGE" in txt or "@PAGEOFF" in txt:
-                      txt = re.sub(r"adrp\s+(x\d+),\s*([A-Za-z0-9_]+)@PAGE", r"adrp \1, \2", txt)
-                      txt = re.sub(r"add\s+(x\d+),\s*\1,\s*([A-Za-z0-9_]+)@PAGEOFF", r"add \1, \1, :lo12:\2", txt)
-                      txt = txt.replace("@PAGEOFF", "").replace("@PAGE", "")
-
-                  if p.name == "os_arch_features.h" and "OSMemory" in txt and "memory/MemoryAllocator.h" not in txt:
-                      guard = (
-                          "#include <cstdint>\n"
-                          "#include <sys/mman.h>\n"
-                          "#include <unistd.h>\n"
-                          "namespace {\n"
-                          "struct OSMemory {\n"
-                          "  static size_t PageSize() { return (size_t)sysconf(_SC_PAGESIZE); }\n"
-                          "  static bool SetPermission(void* addr, size_t len, int prot) { return mprotect(addr, len, prot) == 0; }\n"
-                          "};\n"
-                          "constexpr int kReadExecute = PROT_READ | PROT_EXEC;\n"
-                          "}\n"
-                      )
-                      if "namespace OSMemory" not in txt and "struct OSMemory" not in txt:
-                          txt = guard + txt
-
-                  if txt != orig:
-                      p.write_text(txt, encoding="utf-8")
-                      print(f"Patched {p}")
+          for p in Path("app/.cxx").glob("**/dobby-src/common/os_arch_features.h"):
+              txt = p.read_text(encoding="utf-8", errors="ignore")
+              cleaned = re.sub(
+                  r"#include <cstdint>.*?constexpr int kReadExecute = PROT_READ \| PROT_EXEC;\s*\}\s*\n",
+                  "",
+                  txt,
+                  flags=re.S,
+              )
+              if cleaned != txt:
+                  p.write_text(cleaned, encoding="utf-8")
+                  print(f"Cleaned {p}")
           PY
 
       - name: Build Debug APK
