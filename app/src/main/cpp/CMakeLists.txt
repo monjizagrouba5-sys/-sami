@@ -20,16 +20,8 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(imgui)
 
-# ---- Prebuilt Dobby (IMPORTED) ----
-set(DOBBY_PREBUILT_LIB "${CMAKE_CURRENT_SOURCE_DIR}/libs/${ANDROID_ABI}/libdobby.a")
-if(NOT EXISTS "${DOBBY_PREBUILT_LIB}")
-    message(FATAL_ERROR "Missing prebuilt Dobby library: ${DOBBY_PREBUILT_LIB}")
-endif()
-
-add_library(dobby STATIC IMPORTED)
-set_target_properties(dobby PROPERTIES
-    IMPORTED_LOCATION "${DOBBY_PREBUILT_LIB}"
-)
+# ---- ShadowHook (Prefab via Gradle/Maven) ----
+find_package(shadowhook REQUIRED CONFIG)
 
 # ---- Sources ----
 set(MENU_SOURCES
@@ -50,7 +42,6 @@ set(MENU_SOURCES
 add_library(menu SHARED ${MENU_SOURCES})
 
 target_include_directories(menu PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/include
     ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${imgui_SOURCE_DIR}
     ${imgui_SOURCE_DIR}/backends
@@ -63,7 +54,7 @@ find_library(glesv3-lib GLESv3)
 find_library(vulkan-lib vulkan)
 
 target_link_libraries(menu PRIVATE
-    dobby
+    shadowhook::shadowhook
     ${log-lib}
     ${android-lib}
     ${egl-lib}
