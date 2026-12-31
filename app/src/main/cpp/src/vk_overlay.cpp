@@ -1,4 +1,3 @@
-
 // ================================================================================
 // Источник: @imguisource_bot | ImGui Source: @ImGui_Source_FIXNEY | shit src 🧨: @il2cpp_src
 // ================================================================================
@@ -63,6 +62,7 @@ static uint32_t family_for_queue(VkQueue q) {
 struct VkOverlay {
     bool active;
     bool imguiBackendInited;
+    VkDescriptorPool descPool;
     VkRenderPass renderPass;
     VkCommandPool cmdPool;
     VkCommandBuffer cmd;
@@ -128,8 +128,10 @@ static void vk_destroy_overlay(VkDevice dev) {
     }
     if (g_ov.cmdPool) vkDestroyCommandPool(dev, g_ov.cmdPool, nullptr);
     if (g_ov.renderPass) vkDestroyRenderPass(dev, g_ov.renderPass, nullptr);
+    if (g_ov.descPool) vkDestroyDescriptorPool(dev, g_ov.descPool, nullptr);
     g_ov.cmdPool = VK_NULL_HANDLE;
     g_ov.renderPass = VK_NULL_HANDLE;
+    g_ov.descPool = VK_NULL_HANDLE;
     g_ov.cmd = VK_NULL_HANDLE;
     g_ov.imageCount = 0;
     g_ov.active = false;
@@ -222,6 +224,20 @@ static bool vk_rebuild(VkDevice dev, VkQueue queue, VkSwapchainKHR sc) {
         if (vkCreateFramebuffer(dev, &fbc, nullptr, &fbs[i]) != VK_SUCCESS) { ok = false; break; }
     }
 
+    VkDescriptorPool descPool = VK_NULL_HANDLE;
+    if (ok) {
+        VkDescriptorPoolSize poolSizes[] = {
+            { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 16 }
+        };
+        VkDescriptorPoolCreateInfo dpci = {};
+        dpci.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+        dpci.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
+        dpci.maxSets = 16;
+        dpci.poolSizeCount = 1;
+        dpci.pPoolSizes = poolSizes;
+        if (vkCreateDescriptorPool(dev, &dpci, nullptr, &descPool) != VK_SUCCESS) ok = false;
+    }
+
     VkCommandPool pool = VK_NULL_HANDLE;
     VkCommandBuffer cmd = VK_NULL_HANDLE;
     if (ok) {
@@ -245,14 +261,16 @@ static bool vk_rebuild(VkDevice dev, VkQueue queue, VkSwapchainKHR sc) {
     }
     if (ok) {
         ImGui_ImplVulkan_InitInfo ii = {};
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19200)
         ii.ApiVersion = VK_API_VERSION_1_0;
+        ii.DescriptorPoolSize = 16;
+#endif
         ii.Instance = g_cap.instance;
         ii.PhysicalDevice = g_cap.phys;
         ii.Device = dev;
-        ii.QueueFamily = g_cap.queueFamily;
+        ii.QueueFamily = family_for_queue(queue);
         ii.Queue = queue;
-        ii.DescriptorPool = VK_NULL_HANDLE;
-        ii.DescriptorPoolSize = 16;
+        ii.DescriptorPool = descPool;
         ii.RenderPass = rp;
         ii.MinImageCount = 2;
         ii.ImageCount = cnt;
@@ -273,6 +291,7 @@ static bool vk_rebuild(VkDevice dev, VkQueue queue, VkSwapchainKHR sc) {
         }
         if (pool) vkDestroyCommandPool(dev, pool, nullptr);
         if (rp) vkDestroyRenderPass(dev, rp, nullptr);
+        if (descPool) vkDestroyDescriptorPool(dev, descPool, nullptr);
         LOGE("Vulkan overlay rebuild failed");
         return false;
     }
@@ -285,6 +304,7 @@ static bool vk_rebuild(VkDevice dev, VkQueue queue, VkSwapchainKHR sc) {
     g_ov.imageCount = cnt;
     g_ov.extent = g_cap.extent;
     g_ov.format = g_cap.format;
+    g_ov.descPool = descPool;
     g_ov.renderPass = rp;
     g_ov.cmdPool = pool;
     g_ov.cmd = cmd;
@@ -338,7 +358,6 @@ static bool vk_render_frame(VkQueue queue, uint32_t imgIdx) {
     if (vb) LOGI("vk frame %d: imgui render ok", g_frameNo);
 
     VkCommandBuffer cmd = g_ov.cmd;
-    // Previous frame's submit must be finished before resetting its command pool.
     vkQueueWaitIdle(queue);
     vkResetCommandPool(dev, g_ov.cmdPool, 0);
     VkCommandBufferBeginInfo bi = {};
@@ -362,8 +381,6 @@ static bool vk_render_frame(VkQueue queue, uint32_t imgIdx) {
     if (vb) LOGI("vk frame %d: renderpass begin ok", g_frameNo);
     ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), cmd);
     if (vb) LOGI("vk frame %d: drawdata ok", g_frameNo);
-    // RenderPass finalLayout is already VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
-    // no extra barrier is needed (and a mismatched oldLayout would be invalid).
     vkCmdEndRenderPass(cmd);
 
     if (vkEndCommandBuffer(cmd) != VK_SUCCESS) return false;
@@ -453,162 +470,4 @@ static VkResult VKAPI_CALL hook_acquire(VkDevice device, VkSwapchainKHR swapchai
     PFN_vkAcquireNextImageKHR real = g_tramp_acquire ? g_tramp_acquire : g_real_acquire;
     if (!real && g_real_gdpa && device) real = (PFN_vkAcquireNextImageKHR)g_real_gdpa(device, "vkAcquireNextImageKHR");
     if (device) { g_cap.device = device; g_cap.swapchain = swapchain; }
-    VkResult ar = real ? real(device, swapchain, timeout, semaphore, fence, pImageIndex) : VK_ERROR_INITIALIZATION_FAILED;
-    if (an <= 6) LOGI("acquire #%d: real=%p -> %d img=%d", an, (void*)real, (int)ar,
-                      pImageIndex ? (int)*pImageIndex : -1);
-    return ar;
-}
-
-static VkResult VKAPI_CALL hook_queue_present(VkQueue queue, const VkPresentInfoKHR* pPresentInfo) {
-    PFN_vkQueuePresentKHR real = real_present();
-    if (!real) {
-        if (g_real_gdpa && g_cap.device) {
-            g_real_present = (PFN_vkQueuePresentKHR)g_real_gdpa(g_cap.device, "vkQueuePresentKHR");
-            real = real_present();
-        }
-        if (!real) return VK_SUCCESS;
-    }
-    // Re-entrancy guard: if the "real" path somehow routes back into the hooked
-    // export, skip the overlay and just present.
-    static thread_local int t_depth = 0;
-    if (t_depth > 0) {
-        static bool reLogged = false;
-        if (!reLogged) { reLogged = true; LOGI("present re-entered (depth=%d) via real=%p", t_depth, (void*)real); }
-        return real(queue, pPresentInfo);
-    }
-    t_depth++;
-    int pc = ++g_presentCalls;
-    bool pvb = pc <= 4;
-    if (pPresentInfo && pPresentInfo->swapchainCount > 0 && g_cap.device && g_cap.createInfoValid &&
-        g_cap.haveQueueFamily) {
-        VkSwapchainKHR sc = pPresentInfo->pSwapchains[0];
-        uint32_t imgIdx = pPresentInfo->pImageIndices[0];
-        if (pvb) LOGI("present #%d: sc=%p img=%u active=%d gen=%u", pc, (void*)sc, imgIdx, (int)g_ov.active,
-                      g_cap.generation);
-        bool initFailed = false;
-        pthread_mutex_lock(&g_vk_mtx);
-        if (!g_ov.active || g_ov.builtSc != sc || g_ov.builtGen != g_cap.generation) {
-            if (!vk_rebuild(g_cap.device, queue, sc)) initFailed = true;
-        }
-        if (g_ov.active && !initFailed) {
-            vk_render_frame(queue, imgIdx);
-        }
-        pthread_mutex_unlock(&g_vk_mtx);
-        if (initFailed && !g_vkFatalLogged) {
-            g_vkFatalLogged = true;
-            LOGE("Vulkan overlay unavailable for this swapchain (format/extent?)");
-        }
-        if (pvb) LOGI("present #%d: overlay done, calling real", pc);
-    } else if (pvb) {
-        LOGI("present #%d: skipped (info=%p scCount=%u dev=%p valid=%d qf=%d)", pc, (void*)pPresentInfo,
-              pPresentInfo ? pPresentInfo->swapchainCount : 0, g_cap.device, (int)g_cap.createInfoValid,
-              (int)g_cap.haveQueueFamily);
-    }
-    VkResult pr = real(queue, pPresentInfo);
-    if (pvb) LOGI("present #%d: real -> %d", pc, (int)pr);
-    t_depth--;
-    return pr;
-}
-
-static PFN_vkVoidFunction VKAPI_CALL hook_gipa(VkInstance instance, const char* pName) {
-    if (instance) g_cap.instance = instance;
-    if (pName) {
-        static int s_gipaLog = 0;
-        if (s_gipaLog < 4) { s_gipaLog++; LOGI("vkGetInstanceProcAddr(%p, %s)", (void*)instance, pName); }
-        if (!strcmp(pName, "vkGetInstanceProcAddr")) return (PFN_vkVoidFunction)hook_gipa;
-        if (!strcmp(pName, "vkGetDeviceProcAddr")) return (PFN_vkVoidFunction)hook_gdpa;
-        if (!strcmp(pName, "vkCreateDevice")) return (PFN_vkVoidFunction)hook_create_device;
-        // Some engines resolve device-level WSI commands through the instance
-        // dispatcher instead of vkGetDeviceProcAddr; intercept both paths.
-        if (!strcmp(pName, "vkCreateSwapchainKHR")) return (PFN_vkVoidFunction)hook_create_swapchain;
-        if (!strcmp(pName, "vkAcquireNextImageKHR")) return (PFN_vkVoidFunction)hook_acquire;
-        if (!strcmp(pName, "vkQueuePresentKHR")) return (PFN_vkVoidFunction)hook_queue_present;
-    }
-    return g_real_gipa ? g_real_gipa(instance, pName) : nullptr;
-}
-
-static PFN_vkVoidFunction VKAPI_CALL hook_gdpa(VkDevice device, const char* pName) {
-    PFN_vkVoidFunction fn = g_real_gdpa ? g_real_gdpa(device, pName) : nullptr;
-    if (device) g_cap.device = device;
-    if (!pName) return fn;
-    if (!strcmp(pName, "vkQueuePresentKHR")) {
-        static bool l = false;
-        if (!l) { l = true; LOGI("gdpa present: fn=%p export=%p tramp=%p", (void*)fn, g_exp_present, (void*)g_tramp_queue_present); }
-        if (fn && (void*)fn != g_exp_present) g_real_present = (PFN_vkQueuePresentKHR)fn;
-        return (PFN_vkVoidFunction)hook_queue_present;
-    }
-    if (!strcmp(pName, "vkAcquireNextImageKHR")) {
-        static bool l = false;
-        if (!l) { l = true; LOGI("gdpa acquire: fn=%p export=%p tramp=%p", (void*)fn, g_exp_acquire, (void*)g_tramp_acquire); }
-        if (fn && (void*)fn != g_exp_acquire) g_real_acquire = (PFN_vkAcquireNextImageKHR)fn;
-        return (PFN_vkVoidFunction)hook_acquire;
-    }
-    if (!strcmp(pName, "vkCreateSwapchainKHR")) {
-        static bool l = false;
-        if (!l) { l = true; LOGI("gdpa swapchain: fn=%p export=%p tramp=%p", (void*)fn, g_exp_swapchain, (void*)g_tramp_create_swapchain); }
-        if (fn && (void*)fn != g_exp_swapchain) g_real_create_swapchain = (PFN_vkCreateSwapchainKHR)fn;
-        return (PFN_vkVoidFunction)hook_create_swapchain;
-    }
-    return fn;
-}
-
-// ---- Install ----
-static void* vk_sym(void* lib, const char* name) {
-    void* s = lib ? dlsym(lib, name) : nullptr;
-    if (!s) s = dlsym(RTLD_DEFAULT, name);
-    return s;
-}
-
-static int vk_hook_one(void* sym, void* hook, void** tramp, const char* name) {
-    if (!sym) {
-        LOGE("vkHook: %s not found", name);
-        return 0;
-    }
-    int r = DobbyHook(sym, hook, tramp);
-    if (r == 0) {
-        LOGI("vkHook: %s @%p ok tramp=%p", name, sym, *tramp);
-        return 1;
-    }
-    LOGE("vkHook: %s @%p failed r=%d", name, sym, r);
-    return 0;
-}
-
-bool install_vk_hooks() {
-    static bool installed = false;
-    if (installed) return true;
-    static bool missingLogged = false;
-    void* lib = dlopen("libvulkan.so", RTLD_NOW | RTLD_NOLOAD);
-    if (!lib) lib = dlopen("libvulkan.so", RTLD_NOW);
-    if (!lib) {
-        if (!missingLogged) {
-            missingLogged = true;
-            LOGI("libvulkan.so not available (game probably uses OpenGL ES)");
-        }
-        return false;
-    }
-
-    void* p_gipa = vk_sym(lib, "vkGetInstanceProcAddr");
-    void* p_gdpa = vk_sym(lib, "vkGetDeviceProcAddr");
-    void* p_cd = vk_sym(lib, "vkCreateDevice");
-    void* p_cs = vk_sym(lib, "vkCreateSwapchainKHR");
-    void* p_ac = vk_sym(lib, "vkAcquireNextImageKHR");
-    void* p_pr = vk_sym(lib, "vkQueuePresentKHR");
-    // Publish export addresses before hooking (another game thread may race).
-    g_exp_gipa = p_gipa;
-    g_exp_gdpa = p_gdpa;
-    g_exp_create_device = p_cd;
-    g_exp_swapchain = p_cs;
-    g_exp_acquire = p_ac;
-    g_exp_present = p_pr;
-
-    int ok = 0;
-    ok += vk_hook_one(p_gipa, (void*)hook_gipa, (void**)&g_real_gipa, "vkGetInstanceProcAddr");
-    ok += vk_hook_one(p_gdpa, (void*)hook_gdpa, (void**)&g_real_gdpa, "vkGetDeviceProcAddr");
-    ok += vk_hook_one(p_cd, (void*)hook_create_device, (void**)&g_tramp_create_device, "vkCreateDevice");
-    ok += vk_hook_one(p_cs, (void*)hook_create_swapchain, (void**)&g_tramp_create_swapchain, "vkCreateSwapchainKHR");
-    ok += vk_hook_one(p_ac, (void*)hook_acquire, (void**)&g_tramp_acquire, "vkAcquireNextImageKHR");
-    ok += vk_hook_one(p_pr, (void*)hook_queue_present, (void**)&g_tramp_queue_present, "vkQueuePresentKHR");
-    installed = ok > 0;
-    LOGI("Vulkan hooks installed: %d/6 (lib=%p) trapPresent=%p", ok, lib, (void*)g_tramp_queue_present);
-    return installed;
-}
+    VkResult ar = real ? real(device, swapchain, timeo
