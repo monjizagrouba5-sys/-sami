@@ -1,95 +1,73 @@
-name: Build ENI Oxide Overlay APK
+cmake_minimum_required(VERSION 3.22.1)
+project(menu LANGUAGES C CXX ASM)
 
-on:
-  workflow_dispatch:
-  push:
-    branches: [ main ]
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
 
-jobs:
-  build:
-    runs-on: ubuntu-latest
+include(FetchContent)
 
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+# ---- ImGui ----
+FetchContent_Declare(
+    imgui
+    GIT_REPOSITORY https://github.com/ocornut/imgui.git
+    GIT_TAG v1.91.9b
+    GIT_SHALLOW TRUE
+)
+FetchContent_MakeAvailable(imgui)
 
-      - name: Set up JDK 17
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
+# ---- Dobby ----
+set(DOBBY_DEBUG OFF CACHE BOOL "" FORCE)
+set(DOBBY_GENERATE_SHARED OFF CACHE BOOL "" FORCE)
+set(DOBBY_BUILD_EXAMPLE OFF CACHE BOOL "" FORCE)
+set(DOBBY_BUILD_TEST OFF CACHE BOOL "" FORCE)
+set(NEAR_BRANCH_TRAMPOLINE ON CACHE BOOL "" FORCE)
+set(FULL_FLOATING_POINT_REGISTER_TRAMPOLINE ON CACHE BOOL "" FORCE)
 
-      - name: Install Android SDK, NDK & CMake in user space
-        run: |
-          set -e
-          SDK_ROOT="$HOME/android-sdk"
-          mkdir -p "$SDK_ROOT/cmdline-tools"
+FetchContent_Declare(
+    dobby
+    GIT_REPOSITORY https://github.com/jmpeax/Dobby.git
+    GIT_TAG main
+    GIT_SHALLOW TRUE
+)
+FetchContent_MakeAvailable(dobby)
 
-          curl -fsSL "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" -o /tmp/cmdline-tools.zip
-          unzip -q /tmp/cmdline-tools.zip -d /tmp/cmdline-tmp
-          mv /tmp/cmdline-tmp/cmdline-tools "$SDK_ROOT/cmdline-tools/latest"
+# ---- Sources ----
+set(MENU_SOURCES
+    src/entry.cpp
+    src/hooks.cpp
+    src/menu.cpp
+    src/render_gl.cpp
+    src/vk_overlay.cpp
+    ${imgui_SOURCE_DIR}/imgui.cpp
+    ${imgui_SOURCE_DIR}/imgui_draw.cpp
+    ${imgui_SOURCE_DIR}/imgui_tables.cpp
+    ${imgui_SOURCE_DIR}/imgui_widgets.cpp
+    ${imgui_SOURCE_DIR}/backends/imgui_impl_android.cpp
+    ${imgui_SOURCE_DIR}/backends/imgui_impl_opengl3.cpp
+    ${imgui_SOURCE_DIR}/backends/imgui_impl_vulkan.cpp
+)
 
-          SDKMANAGER_BIN="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
-          chmod +x "$SDKMANAGER_BIN"
+add_library(menu SHARED ${MENU_SOURCES})
 
-          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
-          echo "ANDROID_NDK_ROOT=$SDK_ROOT/ndk/26.3.11579264" >> "$GITHUB_ENV"
-          echo "$SDK_ROOT/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
-          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+target_include_directories(menu PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${imgui_SOURCE_DIR}
+    ${imgui_SOURCE_DIR}/backends
+)
 
-          yes | "$SDKMANAGER_BIN" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
-          "$SDKMANAGER_BIN" --sdk_root="$SDK_ROOT" \
-            "platform-tools" \
-            "platforms;android-34" \
-            "build-tools;34.0.0" \
-            "cmake;3.22.1" \
-            "ndk;26.3.11579264"
+find_library(log-lib log)
+find_library(android-lib android)
+find_library(egl-lib EGL)
+find_library(glesv3-lib GLESv3)
+find_library(vulkan-lib vulkan)
 
-      - name: Setup Gradle Wrapper if missing
-        run: |
-          if [ ! -f "./gradlew" ]; then
-            gradle wrapper --gradle-version 8.7 --distribution-type bin
-          fi
-          chmod +x ./gradlew
-
-      - name: Write local.properties
-        run: echo "sdk.dir=$ANDROID_HOME" > local.properties
-
-      - name: Clean stale CMake cache
-        run: rm -rf app/.cxx
-
-      - name: Build Debug APK
-        run: |
-          set +e
-          ./gradlew :app:assembleDebug --console=plain --warning-mode=none > build.log 2>&1
-          EXIT_CODE=$?
-          if [ $EXIT_CODE -ne 0 ]; then
-            echo "::group::FIRST REAL FAILURE"
-            grep -n -C 4 -E "FAILED:|fatal error:|error:|undefined reference|CMake Error|Execution failed|FAILURE:|ninja: build stopped" build.log | head -n 120
-            echo "::endgroup::"
-            echo "::group::LAST 80 LINES OF BUILD LOG"
-            tail -n 80 build.log
-            echo "::endgroup::"
-            exit $EXIT_CODE
-          fi
-
-      - name: Upload build.log on failure
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: gradle-build-log
-          path: build.log
-
-      - name: Verify arm64-v8a native library inside APK
-        run: |
-          APK=$(find app/build/outputs/apk/debug -name "*.apk" | head -n 1)
-          echo "APK: $APK"
-          unzip -l "$APK" | grep -E "lib/arm64-v8a/.*\.so"
-          sha256sum "$APK"
-
-      - name: Upload APK Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: eni-oxide-overlay-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+target_link_libraries(menu PRIVATE
+    dobby
+    ${log-lib}
+    ${android-lib}
+    ${egl-lib}
+    ${glesv3-lib}
+    ${vulkan-lib}
+)
