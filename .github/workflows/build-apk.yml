@@ -56,26 +56,37 @@ jobs:
       - name: Write local.properties
         run: echo "sdk.dir=$ANDROID_HOME" > local.properties
 
-      - name: Patch Dobby ARM64 Mach-O @PAGE relocations if present
+      - name: Configure CMake once to populate _deps
+        run: |
+          rm -rf app/.cxx
+          ./gradlew :app:externalNativeBuildDebug --console=plain --warning-mode=none || true
+          grep -rn "common_closure_bridge_handler" app/.cxx || true
+
+      - name: Patch Dobby ARM64 @PAGE in fetched sources
         run: |
           python3 - <<'PY'
           from pathlib import Path
 
+          base = Path("app/.cxx")
+          if not base.exists():
+              print("No app/.cxx directory yet")
+              raise SystemExit(0)
+
           patched = 0
-          for p in Path(".").rglob("*"):
-              if not p.is_file() or p.suffix not in {".c", ".cc", ".cpp", ".h", ".hpp", ".s", ".S"}:
+          for p in base.rglob("*"):
+              if not p.is_file() or p.stat().st_size > 2_000_000:
                   continue
-              if "dobby" not in str(p).lower():
+              try:
+                  txt = p.read_text(encoding="utf-8", errors="ignore")
+              except Exception:
                   continue
-              txt = p.read_text(encoding="utf-8", errors="replace")
-              if "@PAGE" not in txt and "@PAGEOFF" not in txt:
-                  continue
-              new_txt = txt.replace("@PAGEOFF", ":lo12:").replace("@PAGE", ":got:")
-              if new_txt != txt:
-                  p.write_text(new_txt, encoding="utf-8")
-                  print(f"Patched {p}")
-                  patched += 1
-          print(f"Total patched Dobby files: {patched}")
+              if "common_closure_bridge_handler@PAGE" in txt or "@PAGEOFF" in txt:
+                  new_txt = txt.replace("@PAGEOFF", "").replace("@PAGE", "")
+                  if new_txt != txt:
+                      p.write_text(new_txt, encoding="utf-8")
+                      print(f"Patched {p}")
+                      patched += 1
+          print(f"Total patched files: {patched}")
           PY
 
       - name: Build Debug APK
@@ -105,4 +116,10 @@ jobs:
           APK=$(find app/build/outputs/apk/debug -name "*.apk" | head -n 1)
           echo "APK: $APK"
           unzip -l "$APK" | grep -E "lib/arm64-v8a/.*\.so"
-          sha256
+          sha256sum "$APK"
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: eni-oxide-overlay-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
