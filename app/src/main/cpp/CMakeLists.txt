@@ -36,6 +36,34 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(dobby)
 
+# ---- Patch Dobby Mach-O @PAGE/@PAGEOFF for Android ELF arm64-v8a ----
+if(ANDROID AND CMAKE_ANDROID_ARCH_ABI STREQUAL "arm64-v8a")
+    find_package(Python3 COMPONENTS Interpreter QUIET)
+    if(Python3_Interpreter_FOUND)
+        execute_process(
+            COMMAND "${Python3_EXECUTABLE}" -c [=[
+import pathlib, re
+root = pathlib.Path(r"${dobby_SOURCE_DIR}")
+for p in root.rglob("*"):
+    if p.suffix not in {".cc", ".cpp", ".c", ".h", ".hpp", ".asm", ".s", ".S"}:
+        continue
+    try:
+        data = p.read_text(encoding="utf-8", errors="ignore")
+    except Exception:
+        continue
+    if "@PAGE" not in data and "@PAGEOFF" not in data:
+        continue
+    new = re.sub(r"adrp\s+(x\d+)\s*,\s*([A-Za-z0-9_]+)@PAGE", r"adrp \1, \2", data)
+    new = re.sub(r"add\s+(x\d+)\s*,\s*(x\d+)\s*,\s*([A-Za-z0-9_]+)@PAGEOFF", r"add \1, \2, :lo12:\3", new)
+    new = new.replace("@PAGEOFF", "").replace("@PAGE", "")
+    if new != data:
+        p.write_text(new, encoding="utf-8")
+]=]
+            RESULT_VARIABLE _dobby_patch_res
+        )
+    endif()
+endif()
+
 # ---- Sources ----
 set(MENU_SOURCES
     src/entry.cpp
