@@ -26,9 +26,8 @@ set(FULL_FLOATING_POINT_REGISTER_TRAMPOLINE ON CACHE BOOL "" FORCE)
 
 FetchContent_Declare(
     dobby
-    GIT_REPOSITORY https://github.com/jmpeax/Dobby.git
-    GIT_TAG main
-    GIT_SHALLOW TRUE
+    URL https://github.com/jmpeax/Dobby/archive/refs/heads/main.zip
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
 )
 FetchContent_MakeAvailable(dobby)
 
@@ -51,10 +50,8 @@ set(MENU_SOURCES
 add_library(menu SHARED ${MENU_SOURCES})
 
 target_include_directories(menu PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/include
-    ${CMAKE_CURRENT_SOURCE_DIR}/src
-    ${imgui_SOURCE_DIR}
-    ${imgui_SOURCE_DIR}/backends
+    ${CMAKE_CURRENT_SOURCE_DIR}/include${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${imgui_SOURCE_DIR}${imgui_SOURCE_DIR}/backends
 )
 
 find_library(log-lib log)
@@ -66,8 +63,6 @@ find_library(vulkan-lib vulkan)
 target_link_libraries(menu PRIVATE
     dobby
     ${log-lib}
-    ${android-lib}
-    ${egl-lib}
-    ${glesv3-lib}
-    ${vulkan-lib}
+    ${android-lib}${egl-lib}
+    ${glesv3-lib}${vulkan-lib}
 )
