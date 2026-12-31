@@ -1,4 +1,3 @@
-
 // ================================================================================
 // /// ========================================= ///
 // /// Bot: @imguisource_bot
@@ -21,6 +20,13 @@
 // ---- Embedded font ----
 extern const unsigned char g_font_verdana[];
 extern const int g_font_verdana_size;
+
+// Weak fallbacks so linking succeeds if no separate font/state TU is in MENU_SOURCES.
+__attribute__((weak)) const int g_font_verdana_size = 0;
+__attribute__((weak)) const unsigned char g_font_verdana[1] = {0};
+
+__attribute__((weak)) pthread_mutex_t g_ui_mtx = PTHREAD_MUTEX_INITIALIZER;
+__attribute__((weak)) UiState g_ui{};
 
 const unsigned char* get_font_data(int* out_size) {
     if (out_size) *out_size = g_font_verdana_size;
@@ -48,7 +54,9 @@ bool ensure_imgui_context() {
             fc.OversampleV = 1;
             int fsz = 0;
             const unsigned char* fd = get_font_data(&fsz);
-            ImFont* f = io.Fonts->AddFontFromMemoryTTF((void*)fd, fsz, 24.f, &fc, io.Fonts->GetGlyphRangesCyrillic());
+            ImFont* f = (fd && fsz > 0)
+                ? io.Fonts->AddFontFromMemoryTTF((void*)fd, fsz, 24.f, &fc, io.Fonts->GetGlyphRangesCyrillic())
+                : nullptr;
             if (!f) io.Fonts->AddFontDefault();
             io.Fonts->Build();
 
