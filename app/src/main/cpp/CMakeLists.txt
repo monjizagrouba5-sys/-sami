@@ -5,6 +5,10 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+if(POLICY CMP0135)
+    cmake_policy(SET CMP0135 NEW)
+endif()
+
 include(FetchContent)
 
 # ---- ImGui ----
@@ -26,8 +30,7 @@ set(FULL_FLOATING_POINT_REGISTER_TRAMPOLINE ON CACHE BOOL "" FORCE)
 
 FetchContent_Declare(
     dobby
-    URL https://github.com/jmpeax/Dobby/archive/refs/heads/main.zip
-    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+    URL "https://github.com/jmpeax/Dobby/archive/refs/heads/main.zip"
 )
 FetchContent_MakeAvailable(dobby)
 
@@ -50,8 +53,10 @@ set(MENU_SOURCES
 add_library(menu SHARED ${MENU_SOURCES})
 
 target_include_directories(menu PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/include${CMAKE_CURRENT_SOURCE_DIR}/src
-    ${imgui_SOURCE_DIR}${imgui_SOURCE_DIR}/backends
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${imgui_SOURCE_DIR}
+    ${imgui_SOURCE_DIR}/backends
 )
 
 find_library(log-lib log)
@@ -63,6 +68,8 @@ find_library(vulkan-lib vulkan)
 target_link_libraries(menu PRIVATE
     dobby
     ${log-lib}
-    ${android-lib}${egl-lib}
-    ${glesv3-lib}${vulkan-lib}
+    ${android-lib}
+    ${egl-lib}
+    ${glesv3-lib}
+    ${vulkan-lib}
 )
