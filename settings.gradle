@@ -16,21 +16,3 @@ dependencyResolutionManagement {
 
 rootProject.name = 'ENI Oxide Overlay'
 include ':app'
-pluginManagement {
-    repositories {
-        google()
-        mavenCentral()
-        gradlePluginPortal()
-    }
-}
-
-dependencyResolutionManagement {
-    repositoriesMode.set(RepositoriesMode.PREFER_PROJECT)
-    repositories {
-        google()
-        mavenCentral()
-    }
-}
-
-rootProject.name = 'ENI Oxide Overlay'
-include ':app'
