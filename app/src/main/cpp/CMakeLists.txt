@@ -30,7 +30,9 @@ set(FULL_FLOATING_POINT_REGISTER_TRAMPOLINE ON CACHE BOOL "" FORCE)
 
 FetchContent_Declare(
     dobby
-    URL "https://github.com/jmpeax/Dobby/archive/refs/heads/main.zip"
+    GIT_REPOSITORY https://github.com/jmpews/Dobby.git
+    GIT_TAG master
+    GIT_SHALLOW TRUE
 )
 FetchContent_MakeAvailable(dobby)
 
