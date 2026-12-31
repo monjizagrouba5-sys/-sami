@@ -1,4 +1,3 @@
-
 // ================================================================================
 // Original upload at: @imguisource_bot
 // Channels: @ImGui_Source_FIXNEY (ImGui Source), @il2cpp_src (shit src 🧨)
@@ -11,7 +10,7 @@
 #include <EGL/egl.h>
 #include <GLES3/gl3.h>
 #include <dlfcn.h>
-#include <dobby.h>
+#include <shadowhook.h>
 
 #include "imgui.h"
 #include "backends/imgui_impl_opengl3.h"
@@ -19,6 +18,7 @@
 typedef EGLBoolean (*PFN_eglSwapBuffers_t)(EGLDisplay, EGLSurface);
 
 static PFN_eglSwapBuffers_t orig_eglSwapBuffers = nullptr;
+static void* g_eglSwapStub = nullptr;
 static bool g_glInited = false;
 static bool g_glFailed = false;
 static void* g_eglHandle = nullptr;
@@ -79,6 +79,16 @@ static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
 
 bool install_gl_hook() {
     if (orig_eglSwapBuffers) return true;
+
+    static bool s_hookInitDone = false;
+    if (!s_hookInitDone) {
+        int init_rc = shadowhook_init(SHADOWHOOK_MODE_SHARED, false);
+        s_hookInitDone = (init_rc == 0 || init_rc == 1); // 0 = ok, already initialized in some builds
+        if (!s_hookInitDone) {
+            LOGE("shadowhook_init failed: rc=%d errno=%d", init_rc, shadowhook_get_errno());
+        }
+    }
+
     if (!g_eglHandle) g_eglHandle = dlopen("libEGL.so", RTLD_NOW | RTLD_NOLOAD);
     if (!g_eglHandle) g_eglHandle = dlopen("libEGL.so", RTLD_NOW);
     void* sym = g_eglHandle ? dlsym(g_eglHandle, "eglSwapBuffers") : nullptr;
@@ -87,7 +97,16 @@ bool install_gl_hook() {
         LOGE("eglSwapBuffers not found");
         return false;
     }
-    int r = DobbyHook(sym, (void*)hook_eglSwapBuffers, (void**)&orig_eglSwapBuffers);
-    LOGI("eglSwapBuffers hook: sym=%p r=%d tramp=%p", sym, r, (void*)orig_eglSwapBuffers);
-    return r == 0;
+
+    void* orig_fn = nullptr;
+    void* stub = shadowhook_hook_func_addr(sym, (void*)hook_eglSwapBuffers, &orig_fn);
+    if (!stub) {
+        LOGE("eglSwapBuffers hook failed: sym=%p errno=%d", sym, shadowhook_get_errno());
+        return false;
+    }
+
+    g_eglSwapStub = stub;
+    orig_eglSwapBuffers = reinterpret_cast<PFN_eglSwapBuffers_t>(orig_fn);
+    LOGI("eglSwapBuffers hook: sym=%p stub=%p tramp=%p", sym, stub, (void*)orig_eglSwapBuffers);
+    return true;
 }
