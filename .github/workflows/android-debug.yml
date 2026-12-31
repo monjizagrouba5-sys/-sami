@@ -64,7 +64,7 @@ jobs:
           git clone --depth 1 https://github.com/jmpews/Dobby.git /tmp/dobby-src
 
           ASM_FILE="/tmp/dobby-src/source/TrampolineBridge/ClosureTrampolineBridge/arm64/closure_bridge_arm64.asm"
-          python3 - <<'PY'
+          python3 -c '
           import pathlib, re
 
           root = pathlib.Path("/tmp/dobby-src")
@@ -93,15 +93,21 @@ jobs:
               content = content.replace("load_address", "address")
               path.write_text(content, encoding="utf-8")
 
-          # 3. Patch os_arch_features.h
+          # 3. Patch os_arch_features.h & MemoryAllocator.h for kReadExecute -> kExecute
           for path in root.rglob("os_arch_features.h"):
               print(f"Patching header: {path}")
               content = path.read_text(encoding="utf-8", errors="ignore")
-              if "kReadExecute" in content and "#define kReadExecute" not in content:
-                  header_fix = "#ifndef kReadExecute\n#define kReadExecute (MemoryPermission::kReadExecute)\n#endif\n"
+              header_fix = "#ifndef kReadExecute\n#define kReadExecute MemoryPermission::kExecute\n#endif\n"
+              if header_fix not in content:
                   content = header_fix + content
               path.write_text(content, encoding="utf-8")
-          PY
+
+          for path in root.rglob("MemoryAllocator.h"):
+              print(f"Patching MemoryAllocator: {path}")
+              content = path.read_text(encoding="utf-8", errors="ignore")
+              content = content.replace("kReadExecute", "kExecute")
+              path.write_text(content, encoding="utf-8")
+          '
 
           set +e
           cmake -S /tmp/dobby-src -B /tmp/dobby-build -G Ninja \
