@@ -59,11 +59,11 @@ jobs:
       - name: Build Debug APK
         run: |
           set -o pipefail
-          ./gradlew :app:assembleDebug --stacktrace --console=plain 2>&1 | tee build.log
+          ./gradlew :app:assembleDebug --console=plain --warning-mode=none 2>&1 | tee build.log
           EXIT_CODE=$?
           if [ $EXIT_CODE -ne 0 ]; then
-            echo "=== KEY ERRORS ==="
-            grep -E "FAILURE:|Caused by:|error:|Error:|Could not|Plugin .* was not found" build.log | tail -n 40
+            echo "===== ROOT CAUSE ====="
+            grep -nE "^FAILURE:|> Task :|Caused by:|error:|Error:|Could not|No such file|Plugin .* was not found" build.log | head -n 50
             exit $EXIT_CODE
           fi
 
