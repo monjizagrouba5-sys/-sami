@@ -53,8 +53,19 @@ jobs:
           fi
           chmod +x ./gradlew
 
+      - name: Write local.properties
+        run: echo "sdk.dir=$ANDROID_HOME" > local.properties
+
       - name: Build Debug APK
-        run: ./gradlew :app:assembleDebug --stacktrace
+        run: |
+          set -o pipefail
+          ./gradlew :app:assembleDebug --stacktrace --console=plain 2>&1 | tee build.log
+          EXIT_CODE=$?
+          if [ $EXIT_CODE -ne 0 ]; then
+            echo "=== KEY ERRORS ==="
+            grep -E "FAILURE:|Caused by:|error:|Error:|Could not|Plugin .* was not found" build.log | tail -n 40
+            exit $EXIT_CODE
+          fi
 
       - name: Verify arm64-v8a native library inside APK
         run: |
