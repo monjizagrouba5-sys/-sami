@@ -56,6 +56,28 @@ jobs:
       - name: Write local.properties
         run: echo "sdk.dir=$ANDROID_HOME" > local.properties
 
+      - name: Patch Dobby ARM64 Mach-O @PAGE relocations if present
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          patched = 0
+          for p in Path(".").rglob("*"):
+              if not p.is_file() or p.suffix not in {".c", ".cc", ".cpp", ".h", ".hpp", ".s", ".S"}:
+                  continue
+              if "dobby" not in str(p).lower():
+                  continue
+              txt = p.read_text(encoding="utf-8", errors="replace")
+              if "@PAGE" not in txt and "@PAGEOFF" not in txt:
+                  continue
+              new_txt = txt.replace("@PAGEOFF", ":lo12:").replace("@PAGE", ":got:")
+              if new_txt != txt:
+                  p.write_text(new_txt, encoding="utf-8")
+                  print(f"Patched {p}")
+                  patched += 1
+          print(f"Total patched Dobby files: {patched}")
+          PY
+
       - name: Build Debug APK
         run: |
           set +e
@@ -83,10 +105,4 @@ jobs:
           APK=$(find app/build/outputs/apk/debug -name "*.apk" | head -n 1)
           echo "APK: $APK"
           unzip -l "$APK" | grep -E "lib/arm64-v8a/.*\.so"
-          sha256sum "$APK"
-
-      - name: Upload APK Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: eni-oxide-overlay-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          sha256
