@@ -69,18 +69,18 @@ jobs:
 
           root = pathlib.Path("/tmp/dobby-src")
 
-          # 1. Patch closure_bridge_arm64.asm Mach-O @PAGE/@PAGEOFF for Android ELF arm64-v8a
+          # 1. Patch closure_bridge_arm64.asm for Android ELF arm64-v8a
           asm_path = root / "source/TrampolineBridge/ClosureTrampolineBridge/arm64/closure_bridge_arm64.asm"
           if asm_path.exists():
               text = asm_path.read_text(encoding="utf-8", errors="ignore")
               text = re.sub(
-                  r"adrp\s+([A-Za-z0-9_]+)\s*,\s*cdecl\(([^)]+)\)@PAGE",
-                  r"adrp \1, cdecl(\2)",
+                  r"adrp\s+([A-Za-z0-9_]+)\s*,\s*(?:cdecl\(([^)]+)\)|([^@\s]+))(?:@PAGE)?",
+                  lambda m: f"adrp {m.group(1)}, {m.group(2) or m.group(3)}",
                   text,
               )
               text = re.sub(
-                  r"add\s+([A-Za-z0-9_]+)\s*,\s*([A-Za-z0-9_]+)\s*,\s*cdecl\(([^)]+)\)@PAGEOFF",
-                  r"add \1, \2, :lo12:cdecl(\3)",
+                  r"add\s+([A-Za-z0-9_]+)\s*,\s*([A-Za-z0-9_]+)\s*,\s*(?::lo12:)?(?:cdecl\(([^)]+)\)|([^@\s]+))(?:@PAGEOFF)?",
+                  lambda m: f"add {m.group(1)}, {m.group(2)}, :lo12:{m.group(3) or m.group(4)}",
                   text,
               )
               asm_path.write_text(text, encoding="utf-8")
@@ -118,10 +118,11 @@ jobs:
             -DDOBBY_GENERATE_SHARED=OFF \
             -DDOBBY_BUILD_EXAMPLE=OFF \
             -DDOBBY_BUILD_TEST=OFF && \
-          cmake --build /tmp/dobby-build --target dobby -j
+          cmake --build /tmp/dobby-build --target dobby -j > /tmp/dobby-build.log 2>&1
           RC=$?
           set -e
 
+          cat /tmp/dobby-build.log
           if [ $RC -ne 0 ]; then
             echo "--- closure_bridge_arm64.asm around line 54 ---"
             nl -ba "$ASM_FILE" | sed -n '40,70p'
