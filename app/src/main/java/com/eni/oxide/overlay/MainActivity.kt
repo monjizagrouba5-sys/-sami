@@ -35,12 +35,16 @@ class MainActivity : Activity() {
         val stopBtn = Button(this).apply {
             text = "إيقاف"
             setOnClickListener {
-                val stopIntent = Intent(this@MainActivity, FloatingService::class.java).apply {
-                    action = FloatingService.ACTION_STOP
+                try {
+                    val stopIntent = Intent(this@MainActivity, FloatingService::class.java).apply {
+                        action = FloatingService.ACTION_STOP
+                    }
+                    startService(stopIntent)
+                    stopService(Intent(this@MainActivity, FloatingService::class.java))
+                    statusText.text = "تم الإيقاف"
+                } catch (t: Throwable) {
+                    statusText.text = "تعذّر الإيقاف: ${t.javaClass.simpleName}"
                 }
-                startService(stopIntent)
-                stopService(Intent(this@MainActivity, FloatingService::class.java))
-                statusText.text = "تم الإيقاف"
             }
         }
 
@@ -64,11 +68,15 @@ class MainActivity : Activity() {
     private fun startOverlayOrRequestPermission() {
         if (!canDrawOverlays()) {
             statusText.text = "فعّل صلاحية الظهور فوق التطبيقات ثم ارجع."
-            val intent = Intent(
-                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                Uri.parse("package:$packageName")
-            )
-            startActivity(intent)
+            try {
+                val intent = Intent(
+                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:$packageName")
+                )
+                startActivity(intent)
+            } catch (t: Throwable) {
+                statusText.text = "تعذّر فتح الإعدادات: ${t.javaClass.simpleName}"
+            }
             return
         }
         startFloatingServiceSafe()
@@ -82,9 +90,9 @@ class MainActivity : Activity() {
             } else {
                 startService(intent)
             }
-            statusText.text = "القائمة تعمل"
+            statusText.text = "تم إرسال أمر التشغيل"
         } catch (t: Throwable) {
-            statusText.text = "تعذّر التشغيل: ${t.message}"
+            statusText.text = "فشل التشغيل: ${t.javaClass.simpleName}: ${t.message}"
         }
     }
 }
