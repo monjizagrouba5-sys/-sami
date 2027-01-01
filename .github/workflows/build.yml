@@ -40,11 +40,11 @@ jobs:
           set -o pipefail
           gradle assembleDebug --console=plain 2>&1 | tee build.log
 
-      - name: Print C++ / Compiler Errors on Failure
+      - name: Print Build Errors on Failure
         if: failure()
         run: |
           echo "=== FIRST ERRORS ==="
-          grep -nE "(error:|undefined reference|CMake Error|FAILED:)" build.log | head -n 40 || true
+          grep -nE "(error:|e: |undefined reference|CMake Error|FAILED:|FAILURE:|Caused by:)" build.log | head -n 60 || true
           echo "=== LAST 80 LINES ==="
           tail -n 80 build.log || true
 
