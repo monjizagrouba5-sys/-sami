@@ -16,7 +16,7 @@
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
 
         <activity
-            android:name=".MainActivity"
+            android:name="com.eni.oxide.overlay.MainActivity"
             android:exported="true"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden">
             <intent-filter>
@@ -26,7 +26,7 @@
         </activity>
 
         <service
-            android:name=".FloatingService"
+            android:name="com.eni.oxide.overlay.FloatingService"
             android:enabled="true"
             android:exported="false"
             android:stopWithTask="false"
