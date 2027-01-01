@@ -5,6 +5,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.provider.Settings
@@ -19,11 +20,18 @@ class FloatingService : Service() {
     }
 
     private var overlayManager: OverlayManager? = null
+    private var foregroundStarted = false
 
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
-        startForeground(NOTIFICATION_ID, buildNotification())
+        foregroundStarted = startForegroundSafe()
+
+        if (!foregroundStarted) {
+            Log.e(TAG, "Failed to enter foreground on Android 16; stopping service")
+            stopSelf()
+            return
+        }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
             Log.e(TAG, "Missing SYSTEM_ALERT_WINDOW permission; stopping service")
@@ -46,17 +54,62 @@ class FloatingService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        overlayManager?.showAll()
+
+        if (!foregroundStarted) {
+            foregroundStarted = startForegroundSafe()
+            if (!foregroundStarted) {
+                stopSelf()
+                return START_NOT_STICKY
+            }
+        }
+
+        try {
+            overlayManager?.showAll()
+        } catch (t: Throwable) {
+            Log.e(TAG, "Failed in showAll()", t)
+        }
         return START_STICKY
     }
 
     override fun onDestroy() {
-        overlayManager?.destroyAll()
-        overlayManager = null
+        try {
+            overlayManager?.destroyAll()
+        } catch (t: Throwable) {
+            Log.e(TAG, "Error destroying OverlayManager", t)
+        } finally {
+            overlayManager = null
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            try {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+            } catch (_: Throwable) {
+            }
+        }
+        foregroundStarted = false
         super.onDestroy()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    private fun startForegroundSafe(): Boolean {
+        return try {
+            val notification = buildNotification()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+            true
+        } catch (t: Throwable) {
+            Log.e(TAG, "startForeground failed", t)
+            false
+        }
+    }
 
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
