@@ -14,7 +14,6 @@ import android.os.Looper
 import android.provider.Settings
 import android.util.Log
 import android.view.Gravity
-import android.view.MotionEvent
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
@@ -43,16 +42,14 @@ class FloatingService : Service(), SurfaceHolder.Callback {
     }
 
     private var windowManager: WindowManager? = null
-    private var badgeView: View? = null
     private var menuView: View? = null
-    private var menuOpen = false
     private var nativeReady = false
     private var isStopping = false
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val renderRunnable = object : Runnable {
         override fun run() {
-            if (isStopping || !menuOpen || !nativeReady) return
+            if (isStopping || menuView == null || !nativeReady) return
             try {
                 nativeRender()
             } catch (t: Throwable) {
@@ -79,7 +76,7 @@ class FloatingService : Service(), SurfaceHolder.Callback {
         }
 
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
-        showBadge()
+        openMenuDirectly()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -87,8 +84,8 @@ class FloatingService : Service(), SurfaceHolder.Callback {
             stopServiceNow()
             return START_NOT_STICKY
         }
-        if (badgeView == null && !isStopping) {
-            showBadge()
+        if (!isStopping && menuView == null) {
+            openMenuDirectly()
         }
         return START_STICKY
     }
@@ -97,7 +94,6 @@ class FloatingService : Service(), SurfaceHolder.Callback {
         isStopping = true
         mainHandler.removeCallbacks(renderRunnable)
         removeMenuViewSafe()
-        removeBadgeViewSafe()
         shutdownNativeSafe()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
@@ -123,14 +119,14 @@ class FloatingService : Service(), SurfaceHolder.Callback {
         val notification = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Notification.Builder(this, CHANNEL_ID)
                 .setContentTitle("Oxide Mod Menu")
-                .setContentText("النافذة العائمة قيد التشغيل")
+                .setContentText("قائمة التحكم قيد التشغيل")
                 .setSmallIcon(android.R.drawable.ic_menu_view)
                 .build()
         } else {
             @Suppress("DEPRECATION")
             Notification.Builder(this)
                 .setContentTitle("Oxide Mod Menu")
-                .setContentText("النافذة العائمة قيد التشغيل")
+                .setContentText("قائمة التحكم قيد التشغيل")
                 .setSmallIcon(android.R.drawable.ic_menu_view)
                 .build()
         }
@@ -147,112 +143,12 @@ class FloatingService : Service(), SurfaceHolder.Callback {
         }
     }
 
-    private fun showBadge() {
-        if (badgeView != null) return
-
-        val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            overlayLayoutType(),
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            x = 60
-            y = 240
-        }
-
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(Color.parseColor("#EE141820"))
-            setPadding(40, 24, 36, 24)
-        }
-
-        val title = TextView(this).apply {
-            text = "OXIDE ▲"
-            setTextColor(Color.WHITE)
-            textSize = 16f
-            setPadding(0, 0, 32, 0)
-            setOnClickListener { toggleMenu() }
-        }
-
-        val closeBtn = TextView(this).apply {
-            text = "×"
-            setTextColor(Color.parseColor("#FF6B6B"))
-            textSize = 20f
-            setPadding(8, 0, 0, 0)
-            setOnClickListener { stopServiceNow() }
-        }
-
-        box.addView(title)
-        box.addView(closeBtn)
-
-        var initialX = 0
-        var initialY = 0
-        var touchX = 0f
-        var touchY = 0f
-        var dragged = false
-
-        box.setOnTouchListener { _, event ->
-            when (event.action) {
-                MotionEvent.ACTION_DOWN -> {
-                    initialX = params.x
-                    initialY = params.y
-                    touchX = event.rawX
-                    touchY = event.rawY
-                    dragged = false
-                    false
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    val dx = (event.rawX - touchX).toInt()
-                    val dy = (event.rawY - touchY).toInt()
-                    if (kotlin.math.abs(dx) > 10 || kotlin.math.abs(dy) > 10) {
-                        dragged = true
-                    }
-                    params.x = initialX + dx
-                    params.y = initialY + dy
-                    try {
-                        windowManager?.updateViewLayout(box, params)
-                    } catch (_: Throwable) {
-                    }
-                    dragged
-                }
-                MotionEvent.ACTION_UP -> {
-                    if (!dragged) {
-                        toggleMenu()
-                        true
-                    } else {
-                        false
-                    }
-                }
-                else -> false
-            }
-        }
-
-        badgeView = box
-        try {
-            windowManager?.addView(box, params)
-        } catch (t: Throwable) {
-            Log.e(TAG, "Failed to add badgeView", t)
-            badgeView = null
-        }
-    }
-
-    private fun toggleMenu() {
-        if (menuOpen) {
-            closeMenu()
-        } else {
-            openMenu()
-        }
-    }
-
-    private fun openMenu() {
-        if (menuView != null) return
+    private fun openMenuDirectly() {
+        if (menuView != null || windowManager == null) return
 
         val metrics = resources.displayMetrics
-        val width = (metrics.widthPixels * 0.88f).toInt().coerceAtLeast(320)
-        val height = (metrics.heightPixels * 0.58f).toInt().coerceAtLeast(420)
+        val width = (metrics.widthPixels * 0.90f).toInt().coerceAtLeast(320)
+        val height = (metrics.heightPixels * 0.62f).toInt().coerceAtLeast(440)
 
         val params = WindowManager.LayoutParams(
             width,
@@ -283,13 +179,13 @@ class FloatingService : Service(), SurfaceHolder.Callback {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
 
-        val hideBtn = Button(this).apply {
-            text = "إخفاء"
-            setOnClickListener { closeMenu() }
+        val closeBtn = Button(this).apply {
+            text = "إغلاق"
+            setOnClickListener { stopServiceNow() }
         }
 
         header.addView(label)
-        header.addView(hideBtn)
+        header.addView(closeBtn)
 
         val nativeStatus = TextView(this).apply {
             text = "Vulkan/ImGui: جاري التهيئة..."
@@ -338,7 +234,7 @@ class FloatingService : Service(), SurfaceHolder.Callback {
                     nativeStatus.text = if (nativeReady) {
                         "Vulkan/ImGui: نشط"
                     } else {
-                        "Vulkan/ImGui: وضع احتياطي (تحقق من Logcat)"
+                        "Vulkan/ImGui: وضع احتياطي"
                     }
                 }
 
@@ -370,19 +266,11 @@ class FloatingService : Service(), SurfaceHolder.Callback {
         menuView = container
         try {
             windowManager?.addView(container, params)
-            menuOpen = true
         } catch (t: Throwable) {
             Log.e(TAG, "Failed to add menuView", t)
             menuView = null
-            menuOpen = false
+            stopServiceNow()
         }
-    }
-
-    private fun closeMenu() {
-        mainHandler.removeCallbacks(renderRunnable)
-        removeMenuViewSafe()
-        shutdownNativeSafe()
-        menuOpen = false
     }
 
     override fun surfaceCreated(holder: SurfaceHolder) {
@@ -440,25 +328,10 @@ class FloatingService : Service(), SurfaceHolder.Callback {
         menuView = null
     }
 
-    private fun removeBadgeViewSafe() {
-        badgeView?.let { view ->
-            try {
-                if (view.isAttachedToWindow) {
-                    windowManager?.removeViewImmediate(view)
-                } else {
-                    windowManager?.removeView(view)
-                }
-            } catch (_: Throwable) {
-            }
-        }
-        badgeView = null
-    }
-
     override fun onDestroy() {
         isStopping = true
         mainHandler.removeCallbacks(renderRunnable)
         removeMenuViewSafe()
-        removeBadgeViewSafe()
         shutdownNativeSafe()
         super.onDestroy()
     }
