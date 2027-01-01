@@ -16,7 +16,7 @@ jobs:
       - name: Fetch Dear ImGui
         run: |
           mkdir -p app/src/main/cpp/third_party
-          git clone --depth 1 https://github.com/ocornut/imgui.git app/src/main/cpp/third_party/imgui
+          git clone --depth 1 --branch v1.90.9 https://github.com/ocornut/imgui.git app/src/main/cpp/third_party/imgui
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
