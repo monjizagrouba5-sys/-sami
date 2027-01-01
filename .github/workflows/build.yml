@@ -37,16 +37,18 @@ jobs:
           set -o pipefail
           ./gradlew assembleDebug --console=plain --no-build-cache 2>&1 | tee build.log
 
-      - name: Print build failure summary
-        if: failure()
+      - name: Print build errors
+        if: always()
         shell: bash
         run: |
-          echo "=== Kotlin / Gradle errors ==="
-          grep -nE "e: |FAILURE:|Execution failed for task|What went wrong|Type mismatch|Unresolved reference|Redeclaration" build.log | tail -n 50 || true
-          echo "=== CMake / Clang / Linker errors ==="
-          grep -nE "error:|fatal error:|undefined reference|multiple definition" build.log | tail -n 50 || true
-          echo "=== Tail of build.log ==="
-          tail -n 60 build.log || true
+          if [ ! -f build.log ]; then
+            echo "build.log not found"
+            exit 0
+          fi
+          echo "=== FAILED TASKS & KOTLIN/CPP ERRORS ==="
+          grep -nE "FAILURE:|Execution failed for task|What went wrong|e: |error:|fatal error:|undefined reference|multiple definition|Type mismatch|Unresolved reference|Redeclaration" build.log | tail -n 80 || true
+          echo "=== LAST 80 LINES ==="
+          tail -n 80 build.log || true
 
       - name: Upload build log artifact
         if: always()
