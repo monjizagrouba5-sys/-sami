@@ -1,5 +1,8 @@
 package com.eni.oxide.overlay
 
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
 import android.graphics.Color
@@ -14,7 +17,7 @@ import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
 
-class FloatingWindowService : Service() {
+class FloatingService : Service() {
 
     private var windowManager: WindowManager? = null
     private var floatingView: View? = null
@@ -23,6 +26,8 @@ class FloatingWindowService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        startForegroundSafe()
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
             stopSelf()
             return
@@ -89,6 +94,36 @@ class FloatingWindowService : Service() {
 
         floatingView = box
         windowManager?.addView(box, params)
+    }
+
+    private fun startForegroundSafe() {
+        val channelId = "oxide_overlay_channel"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val manager = getSystemService(NotificationManager::class.java)
+            val channel = NotificationChannel(
+                channelId,
+                "Oxide Overlay Service",
+                NotificationManager.IMPORTANCE_LOW
+            )
+            manager?.createNotificationChannel(channel)
+        }
+
+        val notification = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Notification.Builder(this, channelId)
+                .setContentTitle("Oxide Mod Menu")
+                .setContentText("النافذة العائمة قيد التشغيل")
+                .setSmallIcon(android.R.drawable.ic_menu_view)
+                .build()
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(this)
+                .setContentTitle("Oxide Mod Menu")
+                .setContentText("النافذة العائمة قيد التشغيل")
+                .setSmallIcon(android.R.drawable.ic_menu_view)
+                .build()
+        }
+
+        startForeground(1001, notification)
     }
 
     override fun onDestroy() {
