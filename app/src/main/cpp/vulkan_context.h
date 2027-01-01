@@ -45,7 +45,10 @@ public:
     bool imguiInitialized = false;
 
     bool initialize(ANativeWindow* window) {
-        if (!window) return false;
+        if (!window) {
+            LOGE("initialize: window is null");
+            return false;
+        }
         const int w = ANativeWindow_getWidth(window);
         const int h = ANativeWindow_getHeight(window);
         return init(window, w > 0 ? w : 1080, h > 0 ? h : 2400);
@@ -145,7 +148,7 @@ private:
 
         VkResult res = vkCreateInstance(&createInfo, nullptr, &instance);
         if (res != VK_SUCCESS) {
-            OXIDE_VK_LOGE("vkCreateInstance failed: %d", res);
+            LOGE("vkCreateInstance failed: %d", res);
             return false;
         }
         return true;
@@ -158,7 +161,7 @@ private:
 
         VkResult res = vkCreateAndroidSurfaceKHR(instance, &createInfo, nullptr, &surface);
         if (res != VK_SUCCESS) {
-            OXIDE_VK_LOGE("vkCreateAndroidSurfaceKHR failed: %d", res);
+            LOGE("vkCreateAndroidSurfaceKHR failed: %d", res);
             return false;
         }
         return true;
@@ -167,7 +170,10 @@ private:
     bool pickPhysicalDevice() {
         uint32_t count = 0;
         vkEnumeratePhysicalDevices(instance, &count, nullptr);
-        if (count == 0) return false;
+        if (count == 0) {
+            LOGE("No Vulkan physical devices found");
+            return false;
+        }
 
         std::vector<VkPhysicalDevice> devices(count);
         vkEnumeratePhysicalDevices(instance, &count, devices.data());
@@ -186,6 +192,7 @@ private:
                 return true;
             }
         }
+        LOGE("No suitable graphics+present queue family found");
         return false;
     }
 
@@ -200,7 +207,6 @@ private:
         const char* deviceExtensions[] = { VK_KHR_SWAPCHAIN_EXTENSION_NAME };
 
         VkDeviceCreateInfo createInfo{};
-        createInfo.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
         createInfo.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
         createInfo.queueCreateInfoCount = 1;
         createInfo.pQueueCreateInfos = &queueCreateInfo;
@@ -209,23 +215,50 @@ private:
 
         VkResult res = vkCreateDevice(physicalDevice, &createInfo, nullptr, &device);
         if (res != VK_SUCCESS) {
-            OXIDE_VK_LOGE("vkCreateDevice failed: %d", res);
+            LOGE("vkCreateDevice failed: %d", res);
             return false;
         }
         vkGetDeviceQueue(device, graphicsQueueFamily, 0, &graphicsQueue);
         return true;
     }
 
+    VkCompositeAlphaFlagBitsKHR pickCompositeAlpha(VkCompositeAlphaFlagsKHR supported) {
+        const VkCompositeAlphaFlagBitsKHR candidates[] = {
+            VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR,
+            VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR,
+            VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR,
+            VK_COMPOSITE_ALPHA_POST_MULTIPLIED_BIT_KHR,
+        };
+        for (auto flag : candidates) {
+            if (supported & flag) return flag;
+        }
+        return VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+    }
+
     bool createSwapchain(int width, int height) {
         VkSurfaceCapabilitiesKHR caps{};
         vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physicalDevice, surface, &caps);
 
+        uint32_t formatCount = 0;
+        vkGetPhysicalDeviceSurfaceFormatsKHR(physicalDevice, surface, &formatCount, nullptr);
+        if (formatCount > 0) {
+            std::vector<VkSurfaceFormatKHR> formats(formatCount);
+            vkGetPhysicalDeviceSurfaceFormatsKHR(physicalDevice, surface, &formatCount, formats.data());
+            swapchainFormat = formats[0].format;
+            for (const auto& f : formats) {
+                if (f.format == VK_FORMAT_R8G8B8A8_UNORM || f.format == VK_FORMAT_B8G8R8A8_UNORM) {
+                    swapchainFormat = f.format;
+                    break;
+                }
+            }
+        }
+
         swapchainExtent.width = (caps.currentExtent.width != 0xFFFFFFFFu)
             ? caps.currentExtent.width
-            : static_cast<uint32_t>(width);
+            : static_cast<uint32_t>(width > 0 ? width : 1080);
         swapchainExtent.height = (caps.currentExtent.height != 0xFFFFFFFFu)
             ? caps.currentExtent.height
-            : static_cast<uint32_t>(height);
+            : static_cast<uint32_t>(height > 0 ? height : 2400);
 
         uint32_t imageCount = caps.minImageCount + 1;
         if (caps.maxImageCount > 0 && imageCount > caps.maxImageCount) {
@@ -243,11 +276,13 @@ private:
         info.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
         info.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
         info.preTransform = caps.currentTransform;
-        info.compositeAlpha = VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR;
+        info.compositeAlpha = pickCompositeAlpha(caps.supportedCompositeAlpha);
         info.presentMode = VK_PRESENT_MODE_FIFO_KHR;
         info.clipped = VK_TRUE;
 
-        if (vkCreateSwapchainKHR(device, &info, nullptr, &swapchain) != VK_SUCCESS) {
+        VkResult res = vkCreateSwapchainKHR(device, &info, nullptr, &swapchain);
+        if (res != VK_SUCCESS) {
+            LOGE("vkCreateSwapchainKHR failed: %d", res);
             return false;
         }
 
@@ -267,6 +302,7 @@ private:
             viewInfo.subresourceRange.levelCount = 1;
             viewInfo.subresourceRange.layerCount = 1;
             if (vkCreateImageView(device, &viewInfo, nullptr, &swapchainImageViews[i]) != VK_SUCCESS) {
+                LOGE("vkCreateImageView failed at index %u", i);
                 return false;
             }
         }
@@ -300,7 +336,12 @@ private:
         info.subpassCount = 1;
         info.pSubpasses = &subpass;
 
-        return vkCreateRenderPass(device, &info, nullptr, &renderPass) == VK_SUCCESS;
+        VkResult res = vkCreateRenderPass(device, &info, nullptr, &renderPass);
+        if (res != VK_SUCCESS) {
+            LOGE("vkCreateRenderPass failed: %d", res);
+            return false;
+        }
+        return true;
     }
 
     bool createFramebuffers() {
@@ -315,6 +356,7 @@ private:
             info.height = swapchainExtent.height;
             info.layers = 1;
             if (vkCreateFramebuffer(device, &info, nullptr, &framebuffers[i]) != VK_SUCCESS) {
+                LOGE("vkCreateFramebuffer failed at index %zu", i);
                 return false;
             }
         }
@@ -327,6 +369,7 @@ private:
         poolInfo.queueFamilyIndex = graphicsQueueFamily;
         poolInfo.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
         if (vkCreateCommandPool(device, &poolInfo, nullptr, &commandPool) != VK_SUCCESS) {
+            LOGE("vkCreateCommandPool failed");
             return false;
         }
 
@@ -336,7 +379,11 @@ private:
         allocInfo.commandPool = commandPool;
         allocInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
         allocInfo.commandBufferCount = static_cast<uint32_t>(commandBuffers.size());
-        return vkAllocateCommandBuffers(device, &allocInfo, commandBuffers.data()) == VK_SUCCESS;
+        if (vkAllocateCommandBuffers(device, &allocInfo, commandBuffers.data()) != VK_SUCCESS) {
+            LOGE("vkAllocateCommandBuffers failed");
+            return false;
+        }
+        return true;
     }
 
     bool createDescriptorPool() {
@@ -349,7 +396,11 @@ private:
         poolInfo.maxSets = 100;
         poolInfo.poolSizeCount = 1;
         poolInfo.pPoolSizes = poolSizes;
-        return vkCreateDescriptorPool(device, &poolInfo, nullptr, &descriptorPool) == VK_SUCCESS;
+        if (vkCreateDescriptorPool(device, &poolInfo, nullptr, &descriptorPool) != VK_SUCCESS) {
+            LOGE("vkCreateDescriptorPool failed");
+            return false;
+        }
+        return true;
     }
 
     bool initImGui(ANativeWindow* window) {
@@ -358,6 +409,7 @@ private:
         ImGui::StyleColorsDark();
 
         if (!ImGui_ImplAndroid_Init(window)) {
+            LOGE("ImGui_ImplAndroid_Init failed");
             return false;
         }
 
@@ -374,6 +426,7 @@ private:
         initInfo.MSAASamples = VK_SAMPLE_COUNT_1_BIT;
 
         if (!ImGui_ImplVulkan_Init(&initInfo)) {
+            LOGE("ImGui_ImplVulkan_Init failed");
             return false;
         }
         imguiInitialized = true;
