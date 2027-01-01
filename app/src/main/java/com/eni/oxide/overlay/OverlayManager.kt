@@ -282,7 +282,7 @@ class OverlayManager(
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                     val value = 60f + progress
-                    OverlayStateStore.setFov(value)
+                    OverlayStateStore.updateFov(value)
                     fovLabel.text = "FOV: ${value.toInt()}"
                 }
                 override fun onStartTrackingTouch(seekBar: SeekBar?) {}
