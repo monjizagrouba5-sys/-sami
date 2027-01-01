@@ -12,12 +12,6 @@ import android.widget.TextView
 
 class MainActivity : Activity() {
 
-    companion object {
-        init {
-            System.loadLibrary("oxide_overlay")
-        }
-    }
-
     private lateinit var statusText: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -30,23 +24,23 @@ class MainActivity : Activity() {
 
         statusText = TextView(this).apply {
             textSize = 16f
-            text = "جاهز لتشغيل النافذة العائمة"
+            text = "جاهز لتشغيل القائمة"
         }
 
         val startBtn = Button(this).apply {
-            text = "تشغيل النافذة العائمة"
+            text = "تشغيل"
             setOnClickListener { startOverlayOrRequestPermission() }
         }
 
         val stopBtn = Button(this).apply {
-            text = "إيقاف النافذة العائمة"
+            text = "إيقاف"
             setOnClickListener {
                 val stopIntent = Intent(this@MainActivity, FloatingService::class.java).apply {
                     action = FloatingService.ACTION_STOP
                 }
                 startService(stopIntent)
                 stopService(Intent(this@MainActivity, FloatingService::class.java))
-                statusText.text = "تم إيقاف النافذة العائمة"
+                statusText.text = "تم الإيقاف"
             }
         }
 
@@ -54,13 +48,11 @@ class MainActivity : Activity() {
         root.addView(startBtn)
         root.addView(stopBtn)
         setContentView(root)
-
-        startOverlayOrRequestPermission()
     }
 
     override fun onResume() {
         super.onResume()
-        if (canDrawOverlays()) {
+        if (canDrawOverlays() && statusText.text.toString().contains("الصلاحيات")) {
             startFloatingServiceSafe()
         }
     }
@@ -71,7 +63,7 @@ class MainActivity : Activity() {
 
     private fun startOverlayOrRequestPermission() {
         if (!canDrawOverlays()) {
-            statusText.text = "فعّل إذن الظهور فوق التطبيقات ثم ارجع."
+            statusText.text = "فعّل صلاحية الظهور فوق التطبيقات ثم ارجع."
             val intent = Intent(
                 Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                 Uri.parse("package:$packageName")
@@ -90,9 +82,9 @@ class MainActivity : Activity() {
             } else {
                 startService(intent)
             }
-            statusText.text = "النافذة العائمة تعمل (اضغط OXIDE لفتح القائمة)"
+            statusText.text = "القائمة تعمل"
         } catch (t: Throwable) {
-            statusText.text = "تعذّر تشغيل الخدمة: ${t.message}"
+            statusText.text = "تعذّر التشغيل: ${t.message}"
         }
     }
 }
