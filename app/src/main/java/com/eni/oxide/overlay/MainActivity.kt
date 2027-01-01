@@ -1,5 +1,6 @@
 package com.eni.oxide.overlay
 
+import android.app.Activity
 import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
@@ -10,9 +11,8 @@ import android.view.Gravity
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
-import androidx.appcompat.app.AppCompatActivity
 
-class MainActivity : AppCompatActivity() {
+class MainActivity : Activity() {
 
     private lateinit var statusText: TextView
 
@@ -75,9 +75,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun refreshStatus() {
         statusText.text = if (hasOverlayPermission()) {
-            "الصلاحية مفعّلة — يمكنك تشغيل الخدمة يدويًا"
+            "الصلاحية مفعّلة — جاهز للتشغيل"
         } else {
-            "الصلاحية غير مفعّلة — اضغط منح الصلاحية أولًا"
+            "الصلاحية غير مفعّلة — فعّلها أولًا"
         }
     }
 
