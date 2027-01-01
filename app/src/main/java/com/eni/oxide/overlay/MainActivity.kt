@@ -1,100 +1,83 @@
 package com.eni.oxide.overlay
 
-import android.Manifest
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.widget.Button
 import android.widget.LinearLayout
-import android.widget.Toast
+import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.app.ActivityCompat
-import androidx.core.content.ContextCompat
 
 class MainActivity : AppCompatActivity() {
 
-    companion object {
-        private const val OVERLAY_PERMISSION_REQ_CODE = 1234
-        private const val NOTIFICATIONS_REQ_CODE = 100
-    }
+    private lateinit var statusText: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        val layout = LinearLayout(this).apply {
+        val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(50, 100, 50, 50)
+            setPadding(48, 96, 48, 48)
         }
 
-        val btnStart = Button(this).apply {
-            text = "Start Oxide Overlay"
+        statusText = TextView(this).apply {
+            textSize = 16f
+            text = "جاهز لتشغيل النافذة العائمة"
+        }
+
+        val startBtn = Button(this).apply {
+            text = "تشغيل النافذة العائمة"
+            setOnClickListener { startOverlayOrRequestPermission() }
+        }
+
+        val stopBtn = Button(this).apply {
+            text = "إيقاف النافذة العائمة"
             setOnClickListener {
-                checkOverlayPermissionAndStart()
+                stopService(Intent(this@MainActivity, FloatingWindowService::class.java))
+                statusText.text = "تم إيقاف النافذة العائمة"
             }
         }
 
-        layout.addView(btnStart)
-        setContentView(layout)
+        root.addView(statusText)
+        root.addView(startBtn)
+        root.addView(stopBtn)
+        setContentView(root)
 
-        checkPermissions()
+        startOverlayOrRequestPermission()
     }
 
-    private fun checkPermissions() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val granted = ContextCompat.checkSelfPermission(
-                this,
-                Manifest.permission.POST_NOTIFICATIONS
-            ) == PackageManager.PERMISSION_GRANTED
-
-            if (!granted) {
-                ActivityCompat.requestPermissions(
-                    this,
-                    arrayOf(Manifest.permission.POST_NOTIFICATIONS),
-                    NOTIFICATIONS_REQ_CODE
-                )
-            }
+    override fun onResume() {
+        super.onResume()
+        if (canDrawOverlays()) {
+            startFloatingServiceSafe()
         }
     }
 
-    private fun checkOverlayPermissionAndStart() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            if (!Settings.canDrawOverlays(this)) {
-                val intent = Intent(
-                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                    Uri.parse("package:$packageName")
-                )
-                @Suppress("DEPRECATION")
-                startActivityForResult(intent, OVERLAY_PERMISSION_REQ_CODE)
-                Toast.makeText(this, "يرجى منح إذن العرض فوق التطبيقات", Toast.LENGTH_LONG).show()
-                return
-            }
-        }
-        startOverlayService()
+    private fun canDrawOverlays(): Boolean {
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this)
     }
 
-    private fun startOverlayService() {
-        val intent = Intent(this, FloatingService::class.java)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            startForegroundService(intent)
-        } else {
-            startService(intent)
+    private fun startOverlayOrRequestPermission() {
+        if (!canDrawOverlays()) {
+            statusText.text = "فعّل إذن الظهور فوق التطبيقات ثم ارجع."
+            val intent = Intent(
+                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.parse("package:$packageName")
+            )
+            startActivity(intent)
+            return
         }
-        Toast.makeText(this, "تم تشغيل الأوفرلاي بنجاح!", Toast.LENGTH_SHORT).show()
-        finish()
+        startFloatingServiceSafe()
     }
 
-    @Deprecated("Deprecated in Java")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == OVERLAY_PERMISSION_REQ_CODE) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && Settings.canDrawOverlays(this)) {
-                startOverlayService()
-            } else {
-                Toast.makeText(this, "تم رفض إذن الأوفرلاي!", Toast.LENGTH_SHORT).show()
-            }
+    private fun startFloatingServiceSafe() {
+        try {
+            startService(Intent(this, FloatingWindowService::class.java))
+            statusText.text = "النافذة العائمة تعمل (اسحبها أو اضغط × للإغلاق)"
+        } catch (t: Throwable) {
+            statusText.text = "تعذّر تشغيل الخدمة: ${t.message}"
         }
     }
 }
