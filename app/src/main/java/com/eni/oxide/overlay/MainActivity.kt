@@ -12,6 +12,12 @@ import android.widget.TextView
 
 class MainActivity : Activity() {
 
+    companion object {
+        init {
+            System.loadLibrary("oxide_overlay")
+        }
+    }
+
     private lateinit var statusText: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -35,6 +41,10 @@ class MainActivity : Activity() {
         val stopBtn = Button(this).apply {
             text = "إيقاف النافذة العائمة"
             setOnClickListener {
+                val stopIntent = Intent(this@MainActivity, FloatingService::class.java).apply {
+                    action = FloatingService.ACTION_STOP
+                }
+                startService(stopIntent)
                 stopService(Intent(this@MainActivity, FloatingService::class.java))
                 statusText.text = "تم إيقاف النافذة العائمة"
             }
@@ -80,7 +90,7 @@ class MainActivity : Activity() {
             } else {
                 startService(intent)
             }
-            statusText.text = "النافذة العائمة تعمل (اسحبها أو اضغط × للإغلاق)"
+            statusText.text = "النافذة العائمة تعمل (اضغط OXIDE لفتح القائمة)"
         } catch (t: Throwable) {
             statusText.text = "تعذّر تشغيل الخدمة: ${t.message}"
         }
