@@ -1,6 +1,7 @@
 package com.eni.oxide.overlay
 
 import android.content.Context
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
@@ -174,10 +175,12 @@ class OverlayManager(
     private fun updateAimButtonStyle() {
         val btn = aimButtonView as? TextView ?: return
         val enabled = OverlayStateStore.aimBotEnabled
+        val colorInt = if (enabled) Color.parseColor("#E61B5E20") else Color.parseColor("#CC263238")
         btn.text = if (enabled) "AIM ON" else "AIM OFF"
-        btn.background = createPillDrawable(
-            if (enabled) Color.parseColor("#E61B5E20") else Color.parseColor("#CC263238")
-        )
+        btn.background = createPillDrawable(colorInt)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            btn.backgroundTintList = ColorStateList.valueOf(colorInt)
+        }
     }
 
     fun showMenuWindow() {
@@ -202,7 +205,7 @@ class OverlayManager(
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(16), dp(16), dp(16))
             background = GradientDrawable().apply {
-                color = Color.parseColor("#F210141C")
+                setColor(Color.parseColor("#F210141C"))
                 cornerRadius = dp(14).toFloat()
             }
         }
@@ -358,7 +361,7 @@ class OverlayManager(
 
     private fun createPillDrawable(argbColor: Int): GradientDrawable {
         return GradientDrawable().apply {
-            color = argbColor
+            setColor(argbColor)
             cornerRadius = dp(20).toFloat()
         }
     }
