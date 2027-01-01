@@ -1,10 +1,21 @@
 #include <jni.h>
 #include <android/native_window.h>
 #include <android/native_window_jni.h>
-#include <algorithm>
+#include <android/log.h>
 #include "imgui.h"
 
+#define LOG_TAG "OxideNative"
+#define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
+#define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
+
 namespace {
+
+template <typename T>
+T ClampValue(T value, T low, T high) {
+    if (value < low) return low;
+    if (value > high) return high;
+    return value;
+}
 
 struct OverlayState {
     ANativeWindow* window = nullptr;
@@ -20,13 +31,12 @@ struct OverlayState {
 OverlayState g_state;
 
 void ApplyMobileTheme(float density) {
-    float clampedDensity = std::clamp(density, 1.5f, 4.0f);
+    float clampedDensity = ClampValue(density, 1.5f, 4.0f);
+    int safeWidth = g_state.width > 1 ? g_state.width : 1;
+    int safeHeight = g_state.height > 1 ? g_state.height : 1;
 
     ImGuiIO& io = ImGui::GetIO();
-    io.DisplaySize = ImVec2(
-        static_cast<float>(std::max(g_state.width, 1)),
-        static_cast<float>(std::max(g_state.height, 1))
-    );
+    io.DisplaySize = ImVec2(static_cast<float>(safeWidth), static_cast<float>(safeHeight));
     io.FontGlobalScale = clampedDensity * 0.72f;
 
     ImGuiStyle& style = ImGui::GetStyle();
@@ -44,7 +54,11 @@ void DrawOxideMenu() {
     ImGui::SetNextWindowPos(ImVec2(24.0f, 24.0f), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowSize(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
 
-    ImGui::Begin("Oxide Mod Menu", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse);
+    ImGui::Begin(
+        "Oxide Mod Menu",
+        nullptr,
+        ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse
+    );
     ImGui::Text("Renderer: Vulkan Backend");
     ImGui::Text("Resolution: %d x %d | Density: %.2fx", g_state.width, g_state.height, g_state.density);
     ImGui::Separator();
@@ -60,7 +74,9 @@ void DrawOxideMenu() {
 
 } // namespace
 
-extern "C" JNIEXPORT jboolean JNICALL
+extern "C" {
+
+JNIEXPORT jboolean JNICALL
 Java_com_eni_oxide_overlay_OverlayManager_nativeInit(
     JNIEnv* env,
     jobject /* thiz */,
@@ -72,13 +88,21 @@ Java_com_eni_oxide_overlay_OverlayManager_nativeInit(
         g_state.window = nullptr;
     }
 
-    g_state.window = ANativeWindow_fromSurface(env, surface);
-    if (!g_state.window) {
+    if (!surface) {
+        LOGE("nativeInit received null surface");
         return JNI_FALSE;
     }
 
-    g_state.width = std::max(ANativeWindow_getWidth(g_state.window), 1);
-    g_state.height = std::max(ANativeWindow_getHeight(g_state.window), 1);
+    g_state.window = ANativeWindow_fromSurface(env, surface);
+    if (!g_state.window) {
+        LOGE("ANativeWindow_fromSurface returned null");
+        return JNI_FALSE;
+    }
+
+    int w = ANativeWindow_getWidth(g_state.window);
+    int h = ANativeWindow_getHeight(g_state.window);
+    g_state.width = w > 1 ? w : 1;
+    g_state.height = h > 1 ? h : 1;
     g_state.density = density > 0.0f ? density : 2.0f;
 
     if (!ImGui::GetCurrentContext()) {
@@ -87,24 +111,25 @@ Java_com_eni_oxide_overlay_OverlayManager_nativeInit(
 
     ApplyMobileTheme(g_state.density);
     g_state.initialized = true;
+    LOGI("nativeInit ok: %dx%d density=%.2f", g_state.width, g_state.height, g_state.density);
     return JNI_TRUE;
 }
 
-extern "C" JNIEXPORT void JNICALL
+JNIEXPORT void JNICALL
 Java_com_eni_oxide_overlay_OverlayManager_nativeResize(
     JNIEnv* /* env */,
     jobject /* thiz */,
     jint width,
     jint height
 ) {
-    g_state.width = std::max(width, 1);
-    g_state.height = std::max(height, 1);
+    g_state.width = width > 1 ? width : 1;
+    g_state.height = height > 1 ? height : 1;
     if (g_state.initialized) {
         ApplyMobileTheme(g_state.density);
     }
 }
 
-extern "C" JNIEXPORT void JNICALL
+JNIEXPORT void JNICALL
 Java_com_eni_oxide_overlay_OverlayManager_nativeRender(
     JNIEnv* /* env */,
     jobject /* thiz */
@@ -121,7 +146,7 @@ Java_com_eni_oxide_overlay_OverlayManager_nativeRender(
     // اربط ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), ...) هنا عند تفعيل Swapchain
 }
 
-extern "C" JNIEXPORT void JNICALL
+JNIEXPORT void JNICALL
 Java_com_eni_oxide_overlay_OverlayManager_nativeSetConfig(
     JNIEnv* /* env */,
     jobject /* thiz */,
@@ -131,10 +156,10 @@ Java_com_eni_oxide_overlay_OverlayManager_nativeSetConfig(
 ) {
     g_state.aimBotEnabled = (aimBot == JNI_TRUE);
     g_state.espEnabled = (esp == JNI_TRUE);
-    g_state.fov = std::clamp(fov, 60.0f, 140.0f);
+    g_state.fov = ClampValue(fov, 60.0f, 140.0f);
 }
 
-extern "C" JNIEXPORT void JNICALL
+JNIEXPORT void JNICALL
 Java_com_eni_oxide_overlay_OverlayManager_nativeShutdown(
     JNIEnv* /* env */,
     jobject /* thiz */
@@ -147,4 +172,7 @@ Java_com_eni_oxide_overlay_OverlayManager_nativeShutdown(
     if (ImGui::GetCurrentContext()) {
         ImGui::DestroyContext();
     }
+    LOGI("nativeShutdown complete");
 }
+
+} // extern "C"
