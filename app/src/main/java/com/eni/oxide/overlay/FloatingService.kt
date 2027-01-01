@@ -24,7 +24,7 @@ import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
 
-class FloatingService : Service(), SurfaceHolder.Callback {
+class FloatingService : Service() {
 
     companion object {
         const val ACTION_STOP = "com.eni.oxide.overlay.ACTION_STOP"
@@ -32,10 +32,14 @@ class FloatingService : Service(), SurfaceHolder.Callback {
         private const val NOTIFICATION_ID = 1001
         private const val TAG = "OxideOverlay"
 
+        private var nativeLibLoaded = false
+
         init {
             try {
                 System.loadLibrary("oxide_overlay")
+                nativeLibLoaded = true
             } catch (t: Throwable) {
+                nativeLibLoaded = false
                 Log.e(TAG, "Failed to load oxide_overlay", t)
             }
         }
@@ -43,17 +47,19 @@ class FloatingService : Service(), SurfaceHolder.Callback {
 
     private var windowManager: WindowManager? = null
     private var menuView: View? = null
-    private var nativeReady = false
+    private var nativeSurfaceReady = false
     private var isStopping = false
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val renderRunnable = object : Runnable {
         override fun run() {
-            if (isStopping || menuView == null || !nativeReady) return
+            if (isStopping || menuView == null || !nativeSurfaceReady || !nativeLibLoaded) return
             try {
                 nativeRender()
             } catch (t: Throwable) {
-                Log.e(TAG, "nativeRender loop error", t)
+                Log.e(TAG, "nativeRender crashed, stopping native loop", t)
+                nativeSurfaceReady = false
+                return
             }
             mainHandler.postDelayed(this, 33L)
         }
@@ -68,7 +74,11 @@ class FloatingService : Service(), SurfaceHolder.Callback {
 
     override fun onCreate() {
         super.onCreate()
-        startForegroundSafe()
+        try {
+            startForegroundSafe()
+        } catch (t: Throwable) {
+            Log.e(TAG, "startForegroundSafe failed", t)
+        }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
             stopServiceNow()
@@ -76,7 +86,7 @@ class FloatingService : Service(), SurfaceHolder.Callback {
         }
 
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
-        openMenuDirectly()
+        mainHandler.post { openMenuSafely() }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -85,7 +95,7 @@ class FloatingService : Service(), SurfaceHolder.Callback {
             return START_NOT_STICKY
         }
         if (!isStopping && menuView == null) {
-            openMenuDirectly()
+            mainHandler.post { openMenuSafely() }
         }
         return START_STICKY
     }
@@ -96,11 +106,14 @@ class FloatingService : Service(), SurfaceHolder.Callback {
         removeMenuViewSafe()
         shutdownNativeSafe()
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            stopForeground(STOP_FOREGROUND_REMOVE)
-        } else {
-            @Suppress("DEPRECATION")
-            stopForeground(true)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+            } else {
+                @Suppress("DEPRECATION")
+                stopForeground(true)
+            }
+        } catch (_: Throwable) {
         }
         stopSelf()
     }
@@ -131,7 +144,15 @@ class FloatingService : Service(), SurfaceHolder.Callback {
                 .build()
         }
 
-        startForeground(NOTIFICATION_ID, notification)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            startForeground(
+                NOTIFICATION_ID,
+                notification,
+                android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            )
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
     }
 
     private fun overlayLayoutType(): Int {
@@ -143,12 +164,12 @@ class FloatingService : Service(), SurfaceHolder.Callback {
         }
     }
 
-    private fun openMenuDirectly() {
-        if (menuView != null || windowManager == null) return
+    private fun openMenuSafely() {
+        if (menuView != null || windowManager == null || isStopping) return
 
         val metrics = resources.displayMetrics
         val width = (metrics.widthPixels * 0.90f).toInt().coerceAtLeast(320)
-        val height = (metrics.heightPixels * 0.62f).toInt().coerceAtLeast(440)
+        val height = (metrics.heightPixels * 0.62f).toInt().coerceAtLeast(420)
 
         val params = WindowManager.LayoutParams(
             width,
@@ -188,7 +209,7 @@ class FloatingService : Service(), SurfaceHolder.Callback {
         header.addView(closeBtn)
 
         val nativeStatus = TextView(this).apply {
-            text = "Vulkan/ImGui: جاري التهيئة..."
+            text = if (nativeLibLoaded) "Vulkan/ImGui: بانتظار Surface..." else "Native غير محمّل (وضع واجهة)"
             setTextColor(Color.parseColor("#90CAF9"))
             textSize = 13f
             setPadding(0, 12, 0, 12)
@@ -225,43 +246,63 @@ class FloatingService : Service(), SurfaceHolder.Callback {
             })
         }
 
-        val surfaceView = SurfaceView(this).apply {
-            setZOrderMediaOverlay(true)
-            holder.setFormat(PixelFormat.TRANSLUCENT)
-            holder.addCallback(object : SurfaceHolder.Callback {
-                override fun surfaceCreated(holder: SurfaceHolder) {
-                    this@FloatingService.surfaceCreated(holder)
-                    nativeStatus.text = if (nativeReady) {
-                        "Vulkan/ImGui: نشط"
-                    } else {
-                        "Vulkan/ImGui: وضع احتياطي"
-                    }
-                }
-
-                override fun surfaceChanged(holder: SurfaceHolder, format: Int, w: Int, h: Int) {
-                    this@FloatingService.surfaceChanged(holder, format, w, h)
-                }
-
-                override fun surfaceDestroyed(holder: SurfaceHolder) {
-                    this@FloatingService.surfaceDestroyed(holder)
-                }
-            })
-        }
-
         container.addView(header)
         container.addView(nativeStatus)
         container.addView(espSwitch)
         container.addView(aimSwitch)
         container.addView(fovLabel)
         container.addView(fovSeek)
-        container.addView(
-            surfaceView,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                0,
-                1f
-            ).apply { topMargin = 16 }
-        )
+
+        if (nativeLibLoaded) {
+            val surfaceView = SurfaceView(this).apply {
+                holder.setFormat(PixelFormat.TRANSLUCENT)
+                holder.addCallback(object : SurfaceHolder.Callback {
+                    override fun surfaceCreated(holder: SurfaceHolder) {
+                        if (!holder.surface.isValid || isStopping) return
+                        val density = resources.displayMetrics.density
+                        try {
+                            nativeSurfaceReady = nativeInit(holder.surface, density)
+                            nativeStatus.text = if (nativeSurfaceReady) {
+                                "Vulkan/ImGui: نشط"
+                            } else {
+                                "Vulkan/ImGui: فشل التهيئة (واجهة فقط)"
+                            }
+                            if (nativeSurfaceReady) {
+                                mainHandler.removeCallbacks(renderRunnable)
+                                mainHandler.post(renderRunnable)
+                            }
+                        } catch (t: Throwable) {
+                            Log.e(TAG, "nativeInit failed", t)
+                            nativeSurfaceReady = false
+                            nativeStatus.text = "Vulkan/ImGui: استثناء أثناء التهيئة"
+                        }
+                    }
+
+                    override fun surfaceChanged(holder: SurfaceHolder, format: Int, w: Int, h: Int) {
+                        if (!nativeSurfaceReady || w <= 0 || h <= 0 || isStopping) return
+                        try {
+                            nativeResize(w, h)
+                        } catch (t: Throwable) {
+                            Log.e(TAG, "nativeResize failed", t)
+                        }
+                    }
+
+                    override fun surfaceDestroyed(holder: SurfaceHolder) {
+                        mainHandler.removeCallbacks(renderRunnable)
+                        shutdownNativeSafe()
+                    }
+                })
+            }
+
+            container.addView(
+                surfaceView,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    0,
+                    1f
+                ).apply { topMargin = 16 }
+            )
+        }
 
         menuView = container
         try {
@@ -273,44 +314,14 @@ class FloatingService : Service(), SurfaceHolder.Callback {
         }
     }
 
-    override fun surfaceCreated(holder: SurfaceHolder) {
-        if (!holder.surface.isValid) return
-        val density = resources.displayMetrics.density
-        try {
-            nativeReady = nativeInit(holder.surface, density)
-            if (nativeReady) {
-                mainHandler.removeCallbacks(renderRunnable)
-                mainHandler.post(renderRunnable)
-            }
-        } catch (t: Throwable) {
-            Log.e(TAG, "nativeInit failed", t)
-            nativeReady = false
-        }
-    }
-
-    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-        if (!nativeReady || width <= 0 || height <= 0) return
-        try {
-            nativeResize(width, height)
-            nativeRender()
-        } catch (t: Throwable) {
-            Log.e(TAG, "nativeResize failed", t)
-        }
-    }
-
-    override fun surfaceDestroyed(holder: SurfaceHolder) {
-        mainHandler.removeCallbacks(renderRunnable)
-        shutdownNativeSafe()
-    }
-
     private fun shutdownNativeSafe() {
-        if (!nativeReady) return
+        if (!nativeSurfaceReady || !nativeLibLoaded) return
         try {
             nativeShutdown()
         } catch (t: Throwable) {
             Log.e(TAG, "nativeShutdown failed", t)
         } finally {
-            nativeReady = false
+            nativeSurfaceReady = false
         }
     }
 
