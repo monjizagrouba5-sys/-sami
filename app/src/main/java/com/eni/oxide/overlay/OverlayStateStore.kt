@@ -5,7 +5,10 @@ object OverlayStateStore {
     @Volatile var aimBotEnabled: Boolean = false
     @Volatile var aimQuickButtonEnabled: Boolean = true
     @Volatile var espEnabled: Boolean = false
-    @Volatile var fov: Float = 90f
+
+    @Volatile
+    var fov: Float = 90f
+        private set
 
     private val listeners = mutableSetOf<(String) -> Unit>()
 
@@ -33,7 +36,7 @@ object OverlayStateStore {
         notifyChange("esp")
     }
 
-    fun setFov(value: Float) {
+    fun updateFov(value: Float) {
         fov = value.coerceIn(60f, 140f)
         notifyChange("fov")
     }
