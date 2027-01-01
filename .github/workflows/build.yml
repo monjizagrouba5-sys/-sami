@@ -7,7 +7,7 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
 
     steps:
       - name: Checkout repository
@@ -19,15 +19,32 @@ jobs:
           git clone --depth 1 --branch v1.90.9 https://github.com/ocornut/imgui.git app/src/main/cpp/third_party/imgui
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Setup Android SDK
+      - name: Setup Android SDK & NDK
         uses: android-actions/setup-android@v4
         with:
-          packages: 'platforms;android-34 build-tools;34.0.0 cmake;3.22.1 ndk;26.1.10909125'
+          accept-android-sdk-licenses: false
+          log-accepted-android-sdk-licenses: false
+          packages: ''
+
+      - name: Accept SDK Licenses & Install Packages
+        run: |
+          set +o pipefail
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          mkdir -p "$SDK_ROOT/licenses"
+          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -maxdepth 3 -name sdkmanager -type f 2>/dev/null | sort -V | tail -n 1)"
+          test -n "$SDKMANAGER"
+
+          yes 2>/dev/null | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses > /dev/null || true
+          yes 2>/dev/null | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install \
+            "platforms;android-34" \
+            "build-tools;34.0.0" \
+            "cmake;3.22.1" \
+            "ndk;26.1.10909125" > /dev/null
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v3
@@ -40,13 +57,17 @@ jobs:
           set -o pipefail
           gradle assembleDebug --console=plain 2>&1 | tee build.log
 
-      - name: Print Build Errors on Failure
+      - name: Write Error Summary
         if: failure()
         run: |
-          echo "=== FIRST ERRORS ==="
-          grep -nE "(error:|e: |undefined reference|CMake Error|FAILED:|FAILURE:|Caused by:)" build.log | head -n 60 || true
-          echo "=== LAST 80 LINES ==="
-          tail -n 80 build.log || true
+          {
+            echo "## Build Failure Summary"
+            echo '```text'
+            grep -nE "(error:|e: |undefined reference|CMake Error|FAILED:|FAILURE:|Caused by:)" build.log | head -n 50 || true
+            echo "--- TAIL ---"
+            tail -n 60 build.log || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload Build Log on Failure
         if: failure()
