@@ -21,6 +21,7 @@ class FloatingService : Service() {
 
     private var overlayManager: OverlayManager? = null
     private var foregroundStarted = false
+    private var permanentlyFailed = false
 
     override fun onCreate() {
         super.onCreate()
@@ -28,13 +29,15 @@ class FloatingService : Service() {
         foregroundStarted = startForegroundSafe()
 
         if (!foregroundStarted) {
-            Log.e(TAG, "Failed to enter foreground on Android 16; stopping service")
+            Log.e(TAG, "Failed to enter foreground; stopping service")
+            permanentlyFailed = true
             stopSelf()
             return
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
             Log.e(TAG, "Missing SYSTEM_ALERT_WINDOW permission; stopping service")
+            permanentlyFailed = true
             stopSelf()
             return
         }
@@ -45,12 +48,19 @@ class FloatingService : Service() {
             }.also { it.showAll() }
         } catch (t: Throwable) {
             Log.e(TAG, "Failed to initialize OverlayManager", t)
+            permanentlyFailed = true
             stopSelf()
         }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (permanentlyFailed) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
+            permanentlyFailed = true
             stopSelf()
             return START_NOT_STICKY
         }
@@ -58,17 +68,32 @@ class FloatingService : Service() {
         if (!foregroundStarted) {
             foregroundStarted = startForegroundSafe()
             if (!foregroundStarted) {
+                permanentlyFailed = true
                 stopSelf()
                 return START_NOT_STICKY
             }
         }
 
-        try {
-            overlayManager?.showAll()
-        } catch (t: Throwable) {
-            Log.e(TAG, "Failed in showAll()", t)
+        if (overlayManager == null) {
+            try {
+                overlayManager = OverlayManager(this) {
+                    stopSelf()
+                }.also { it.showAll() }
+            } catch (t: Throwable) {
+                Log.e(TAG, "Failed to create OverlayManager in onStartCommand", t)
+                permanentlyFailed = true
+                stopSelf()
+                return START_NOT_STICKY
+            }
+        } else {
+            try {
+                overlayManager?.showAll()
+            } catch (t: Throwable) {
+                Log.e(TAG, "Failed in showAll()", t)
+            }
         }
-        return START_STICKY
+
+        return START_NOT_STICKY
     }
 
     override fun onDestroy() {
