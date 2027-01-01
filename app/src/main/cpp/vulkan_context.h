@@ -20,6 +20,10 @@
 #define OXIDE_VK_LOG_TAG "OxideVulkan"
 #define OXIDE_VK_LOGE(...) __android_log_print(ANDROID_LOG_ERROR, OXIDE_VK_LOG_TAG, __VA_ARGS__)
 
+#ifndef LOGE
+#define LOGE(...) OXIDE_VK_LOGE(__VA_ARGS__)
+#endif
+
 class VulkanContext {
 public:
     VkInstance instance = VK_NULL_HANDLE;
@@ -40,6 +44,13 @@ public:
     VkDescriptorPool descriptorPool = VK_NULL_HANDLE;
     bool imguiInitialized = false;
 
+    bool initialize(ANativeWindow* window) {
+        if (!window) return false;
+        const int w = ANativeWindow_getWidth(window);
+        const int h = ANativeWindow_getHeight(window);
+        return init(window, w > 0 ? w : 1080, h > 0 ? h : 2400);
+    }
+
     bool init(ANativeWindow* window, int width, int height) {
         if (!window) return false;
         if (!createInstance()) return false;
@@ -52,6 +63,26 @@ public:
         if (!createCommandPoolAndBuffers()) return false;
         if (!createDescriptorPool()) return false;
         if (!initImGui(window)) return false;
+        return true;
+    }
+
+    bool createSwapchainAndRenderPass(ANativeWindow* window, int width, int height) {
+        if (device != VK_NULL_HANDLE) {
+            vkDeviceWaitIdle(device);
+        }
+        cleanupSwapchainResources();
+        if (renderPass != VK_NULL_HANDLE && device != VK_NULL_HANDLE) {
+            vkDestroyRenderPass(device, renderPass, nullptr);
+            renderPass = VK_NULL_HANDLE;
+        }
+        const int w = (width > 0) ? width : (window ? ANativeWindow_getWidth(window) : 1080);
+        const int h = (height > 0) ? height : (window ? ANativeWindow_getHeight(window) : 2400);
+        if (!createSwapchain(w, h) || !createRenderPass() || !createFramebuffers()) {
+            return false;
+        }
+        if (imguiInitialized) {
+            ImGui_ImplVulkan_SetMinImageCount(2);
+        }
         return true;
     }
 
@@ -169,6 +200,7 @@ private:
         const char* deviceExtensions[] = { VK_KHR_SWAPCHAIN_EXTENSION_NAME };
 
         VkDeviceCreateInfo createInfo{};
+        createInfo.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
         createInfo.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
         createInfo.queueCreateInfoCount = 1;
         createInfo.pQueueCreateInfos = &queueCreateInfo;
