@@ -1,5 +1,6 @@
 package com.eni.oxide.overlay
 
+import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -8,9 +9,8 @@ import android.provider.Settings
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
-import androidx.appcompat.app.AppCompatActivity
 
-class MainActivity : AppCompatActivity() {
+class MainActivity : Activity() {
 
     private lateinit var statusText: TextView
 
@@ -35,7 +35,7 @@ class MainActivity : AppCompatActivity() {
         val stopBtn = Button(this).apply {
             text = "إيقاف النافذة العائمة"
             setOnClickListener {
-                stopService(Intent(this@MainActivity, FloatingWindowService::class.java))
+                stopService(Intent(this@MainActivity, FloatingService::class.java))
                 statusText.text = "تم إيقاف النافذة العائمة"
             }
         }
@@ -74,7 +74,12 @@ class MainActivity : AppCompatActivity() {
 
     private fun startFloatingServiceSafe() {
         try {
-            startService(Intent(this, FloatingWindowService::class.java))
+            val intent = Intent(this, FloatingService::class.java)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(intent)
+            } else {
+                startService(intent)
+            }
             statusText.text = "النافذة العائمة تعمل (اسحبها أو اضغط × للإغلاق)"
         } catch (t: Throwable) {
             statusText.text = "تعذّر تشغيل الخدمة: ${t.message}"
