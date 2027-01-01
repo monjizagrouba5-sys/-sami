@@ -11,8 +11,6 @@ import android.os.Looper
 import android.util.Log
 import android.view.Gravity
 import android.view.MotionEvent
-import android.view.SurfaceHolder
-import android.view.SurfaceView
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
@@ -29,6 +27,7 @@ class OverlayManager(
     companion object {
         private const val TAG = "OxideOverlay"
         private var nativeLoaded = false
+        private var nativeDisabledByCrash = false
 
         init {
             try {
@@ -52,20 +51,6 @@ class OverlayManager(
     private var nativeReady = false
     private var destroyed = false
 
-    private val renderRunnable = object : Runnable {
-        override fun run() {
-            if (destroyed || menuView == null || !nativeReady || !nativeLoaded) return
-            try {
-                nativeRender()
-            } catch (t: Throwable) {
-                Log.e(TAG, "nativeRender stopped safely", t)
-                nativeReady = false
-                return
-            }
-            mainHandler.postDelayed(this, 33L)
-        }
-    }
-
     private val stateListener: (String) -> Unit = { key ->
         mainHandler.post {
             if (destroyed) return@post
@@ -76,10 +61,6 @@ class OverlayManager(
         }
     }
 
-    private external fun nativeInit(surface: android.view.Surface, density: Float): Boolean
-    private external fun nativeResize(width: Int, height: Int)
-    private external fun nativeRender()
-    private external fun nativeShutdown()
     private external fun nativeSetConfig(aimBot: Boolean, esp: Boolean, fov: Float)
 
     init {
@@ -188,7 +169,7 @@ class OverlayManager(
 
         val metrics = context.resources.displayMetrics
         val width = (metrics.widthPixels * 0.90f).toInt().coerceAtLeast(dp(280))
-        val height = (metrics.heightPixels * 0.62f).toInt().coerceAtLeast(dp(340))
+        val height = WindowManager.LayoutParams.WRAP_CONTENT
 
         val params = WindowManager.LayoutParams(
             width,
@@ -216,8 +197,8 @@ class OverlayManager(
         }
 
         val title = TextView(context).apply {
-            text = "Oxide Mod Menu"
-            textSize = 17f
+            text = "Oxide Mod Menu (Vulkan Safe Mode)"
+            textSize = 16f
             setTextColor(Color.WHITE)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
@@ -240,7 +221,11 @@ class OverlayManager(
         header.addView(stopBtn)
 
         val nativeStatus = TextView(context).apply {
-            text = if (nativeLoaded) "Native: بانتظار Surface" else "Native: غير محمّل"
+            text = when {
+                nativeDisabledByCrash -> "Native: معطّل مؤقتًا بعد خطأ"
+                nativeLoaded -> "Native: محمّل (وضع آمن بدون Surface)"
+                else -> "Native: غير محمّل"
+            }
             textSize = 12f
             setTextColor(Color.parseColor("#90CAF9"))
             setPadding(0, dp(8), 0, dp(8))
@@ -298,64 +283,25 @@ class OverlayManager(
         container.addView(fovLabel)
         container.addView(fovSeek)
 
-        if (nativeLoaded) {
-            val surfaceView = SurfaceView(context).apply {
-                holder.setFormat(PixelFormat.TRANSLUCENT)
-                holder.addCallback(object : SurfaceHolder.Callback {
-                    override fun surfaceCreated(holder: SurfaceHolder) {
-                        if (destroyed || !holder.surface.isValid) return
-                        try {
-                            nativeReady = nativeInit(holder.surface, context.resources.displayMetrics.density)
-                            nativeStatus.text = if (nativeReady) "Vulkan/ImGui: نشط" else "Vulkan/ImGui: فشل التهيئة"
-                            if (nativeReady) {
-                                syncStateToNative()
-                                mainHandler.removeCallbacks(renderRunnable)
-                                mainHandler.post(renderRunnable)
-                            }
-                        } catch (t: Throwable) {
-                            Log.e(TAG, "nativeInit failed", t)
-                            nativeReady = false
-                            nativeStatus.text = "Vulkan/ImGui: استثناء"
-                        }
-                    }
-
-                    override fun surfaceChanged(holder: SurfaceHolder, format: Int, w: Int, h: Int) {
-                        if (!nativeReady || w <= 0 || h <= 0 || destroyed) return
-                        try {
-                            nativeResize(w, h)
-                        } catch (t: Throwable) {
-                            Log.e(TAG, "nativeResize failed", t)
-                        }
-                    }
-
-                    override fun surfaceDestroyed(holder: SurfaceHolder) {
-                        mainHandler.removeCallbacks(renderRunnable)
-                        shutdownNativeSafe()
-                    }
-                })
-            }
-            container.addView(
-                surfaceView,
-                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f).apply {
-                    topMargin = dp(10)
-                }
-            )
-        }
-
         menuView = container
         menuParams = params
         safeAddView(container, params)
+        nativeReady = nativeLoaded && !nativeDisabledByCrash
+        syncStateToNative()
     }
 
     private fun syncStateToNative() {
-        if (!nativeReady || !nativeLoaded) return
+        if (!nativeReady || !nativeLoaded || nativeDisabledByCrash) return
         try {
             nativeSetConfig(
                 OverlayStateStore.aimBotEnabled,
                 OverlayStateStore.espEnabled,
                 OverlayStateStore.fov
             )
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            Log.e(TAG, "nativeSetConfig failed; disabling native calls", t)
+            nativeDisabledByCrash = true
+            nativeReady = false
         }
     }
 
@@ -384,11 +330,10 @@ class OverlayManager(
     }
 
     private fun removeMenuWindow() {
-        mainHandler.removeCallbacks(renderRunnable)
         menuView?.let { safeRemoveView(it) }
         menuView = null
         menuParams = null
-        shutdownNativeSafe()
+        nativeReady = false
     }
 
     private fun removeAimQuickButton() {
@@ -405,17 +350,6 @@ class OverlayManager(
                 windowManager.removeView(view)
             }
         } catch (_: Throwable) {
-        }
-    }
-
-    private fun shutdownNativeSafe() {
-        if (!nativeReady || !nativeLoaded) return
-        try {
-            nativeShutdown()
-        } catch (t: Throwable) {
-            Log.e(TAG, "nativeShutdown failed", t)
-        } finally {
-            nativeReady = false
         }
     }
 
