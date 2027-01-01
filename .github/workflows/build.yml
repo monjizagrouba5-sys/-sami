@@ -26,29 +26,37 @@ jobs:
         shell: bash
         run: |
           if [ ! -f ./gradlew ]; then
-            echo "gradlew not found, generating wrapper..."
             gradle wrapper --gradle-version 8.2 --distribution-type bin --no-daemon
           fi
           chmod +x ./gradlew
+
+      - name: Fetch Dear ImGui locally
+        shell: bash
+        run: |
+          IMGUI_DIR="app/src/main/cpp/third_party/imgui"
+          if [ ! -f "$IMGUI_DIR/imgui.cpp" ]; then
+            mkdir -p "$IMGUI_DIR"
+            curl -fsSL https://github.com/ocornut/imgui/archive/refs/tags/v1.91.0.tar.gz -o imgui.tar.gz
+            tar -xzf imgui.tar.gz --strip-components=1 -C "$IMGUI_DIR"
+            rm -f imgui.tar.gz
+          fi
+          ls -la "$IMGUI_DIR/imgui.cpp"
 
       - name: Build Debug APK
         shell: bash
         run: |
           set -o pipefail
-          ./gradlew assembleDebug --console=plain --no-build-cache 2>&1 | tee build.log
+          ./gradlew assembleDebug --console=plain --no-build-cache --rerun-tasks 2>&1 | tee build.log
 
-      - name: Print build errors
+      - name: Print exact failure lines
         if: always()
         shell: bash
         run: |
-          if [ ! -f build.log ]; then
-            echo "build.log not found"
-            exit 0
+          if [ -f build.log ]; then
+            grep -nE "CMake Error|CXX1429|error:|fatal error:|e: |FAILURE:|Execution failed for task|undefined reference" build.log | tail -n 60 || true
+            echo "--- TAIL ---"
+            tail -n 50 build.log || true
           fi
-          echo "=== FAILED TASKS & KOTLIN/CPP ERRORS ==="
-          grep -nE "FAILURE:|Execution failed for task|What went wrong|e: |error:|fatal error:|undefined reference|multiple definition|Type mismatch|Unresolved reference|Redeclaration" build.log | tail -n 80 || true
-          echo "=== LAST 80 LINES ==="
-          tail -n 80 build.log || true
 
       - name: Upload build log artifact
         if: always()
