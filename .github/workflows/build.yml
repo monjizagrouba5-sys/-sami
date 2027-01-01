@@ -35,9 +35,28 @@ jobs:
           gradle-version: '8.2'
 
       - name: Build Debug APK
-        run: gradle assembleDebug --stacktrace
+        id: build_apk
+        run: |
+          set -o pipefail
+          gradle assembleDebug --console=plain 2>&1 | tee build.log
+
+      - name: Print C++ / Compiler Errors on Failure
+        if: failure()
+        run: |
+          echo "=== FIRST ERRORS ==="
+          grep -nE "(error:|undefined reference|CMake Error|FAILED:)" build.log | head -n 40 || true
+          echo "=== LAST 80 LINES ==="
+          tail -n 80 build.log || true
+
+      - name: Upload Build Log on Failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: oxide-build-log
+          path: build.log
 
       - name: Upload APK
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: oxide-overlay-debug
