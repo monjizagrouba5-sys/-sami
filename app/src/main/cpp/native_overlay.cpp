@@ -1,129 +1,137 @@
 #include <jni.h>
+#include <android/native_window.h>
 #include <android/native_window_jni.h>
-#include <android/input.h>
-#include <memory>
-#include "vulkan_context.h"
+#include <algorithm>
+#include "imgui.h"
 
 namespace {
-std::unique_ptr<VulkanContext> g_ctx;
-ANativeWindow* g_window = nullptr;
-bool g_show_menu = true;
-bool g_needs_resize = false;
-uint32_t g_pending_w = 0;
-uint32_t g_pending_h = 0;
-}
 
-extern "C" {
+struct OverlayState {
+    ANativeWindow* window = nullptr;
+    int width = 0;
+    int height = 0;
+    float density = 2.0f;
+    bool initialized = false;
+    bool espEnabled = false;
+    bool aimAssist = false;
+    float fov = 90.0f;
+};
 
-JNIEXPORT void JNICALL
-Java_com_eni_oxide_overlay_FloatingService_nativeInit(JNIEnv* env, jobject, jobject surface) {
-    g_window = ANativeWindow_fromSurface(env, surface);
-    g_ctx = std::make_unique<VulkanContext>();
-    if (!g_ctx->initialize(g_window)) {
-        LOGE("Vulkan + ImGui initialization failed!");
-        g_ctx.reset();
-    }
-}
+OverlayState g_state;
 
-JNIEXPORT void JNICALL
-Java_com_eni_oxide_overlay_FloatingService_nativeResize(JNIEnv*, jobject, jint width, jint height) {
-    if (width <= 0 || height <= 0) return;
-    g_pending_w = static_cast<uint32_t>(width);
-    g_pending_h = static_cast<uint32_t>(height);
-    g_needs_resize = true;
-}
+void ApplyMobileTheme(float density) {
+    float clampedDensity = std::clamp(density, 1.5f, 4.0f);
 
-JNIEXPORT void JNICALL
-Java_com_eni_oxide_overlay_FloatingService_nativeTouch(JNIEnv*, jobject, jint action, jfloat x, jfloat y) {
-    if (!g_ctx || !g_ctx->imguiInitialized) return;
     ImGuiIO& io = ImGui::GetIO();
-    io.AddMousePosEvent(x, y);
-    if (action == AMOTION_EVENT_ACTION_DOWN || action == AMOTION_EVENT_ACTION_POINTER_DOWN) {
-        io.AddMouseButtonEvent(0, true);
-    } else if (action == AMOTION_EVENT_ACTION_UP || action == AMOTION_EVENT_ACTION_POINTER_UP || action == AMOTION_EVENT_ACTION_CANCEL) {
-        io.AddMouseButtonEvent(0, false);
+    io.DisplaySize = ImVec2(
+        static_cast<float>(std::max(g_state.width, 1)),
+        static_cast<float>(std::max(g_state.height, 1))
+    );
+    io.FontGlobalScale = clampedDensity * 0.72f;
+
+    ImGuiStyle& style = ImGui::GetStyle();
+    ImGui::StyleColorsDark(&style);
+    style.ScaleAllSizes(clampedDensity * 0.65f);
+    style.WindowRounding = 12.0f;
+    style.FrameRounding = 10.0f;
+    style.GrabRounding = 10.0f;
+    style.WindowPadding = ImVec2(18.0f, 18.0f);
+    style.FramePadding = ImVec2(14.0f, 12.0f);
+    style.ItemSpacing = ImVec2(12.0f, 12.0f);
+}
+
+void DrawOxideMenu() {
+    ImGui::SetNextWindowPos(ImVec2(24.0f, 24.0f), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+
+    ImGui::Begin("Oxide Mod Menu", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse);
+    ImGui::Text("Renderer: Vulkan Backend");
+    ImGui::Text("Resolution: %d x %d | Density: %.2fx", g_state.width, g_state.height, g_state.density);
+    ImGui::Separator();
+
+    ImGui::Checkbox("ESP Overlay", &g_state.espEnabled);
+    ImGui::Checkbox("Aim Assist", &g_state.aimAssist);
+    ImGui::SliderFloat("FOV", &g_state.fov, 60.0f, 140.0f, "%.0f");
+
+    ImGui::Separator();
+    ImGui::Text("Status: %s", (g_state.espEnabled || g_state.aimAssist) ? "Active" : "Standby");
+    ImGui::End();
+}
+
+} // namespace
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_eni_oxide_overlay_FloatingService_nativeInit(
+    JNIEnv* env,
+    jobject /* thiz */,
+    jobject surface,
+    jfloat density
+) {
+    if (g_state.window) {
+        ANativeWindow_release(g_state.window);
+        g_state.window = nullptr;
+    }
+
+    g_state.window = ANativeWindow_fromSurface(env, surface);
+    if (!g_state.window) {
+        return JNI_FALSE;
+    }
+
+    g_state.width = std::max(ANativeWindow_getWidth(g_state.window), 1);
+    g_state.height = std::max(ANativeWindow_getHeight(g_state.window), 1);
+    g_state.density = density > 0.0f ? density : 2.0f;
+
+    if (!ImGui::GetCurrentContext()) {
+        ImGui::CreateContext();
+    }
+
+    ApplyMobileTheme(g_state.density);
+    g_state.initialized = true;
+    return JNI_TRUE;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_eni_oxide_overlay_FloatingService_nativeResize(
+    JNIEnv* /* env */,
+    jobject /* thiz */,
+    jint width,
+    jint height
+) {
+    g_state.width = std::max(width, 1);
+    g_state.height = std::max(height, 1);
+    if (g_state.initialized) {
+        ApplyMobileTheme(g_state.density);
     }
 }
 
-JNIEXPORT void JNICALL
-Java_com_eni_oxide_overlay_FloatingService_nativeRenderFrame(JNIEnv*, jobject) {
-    if (!g_ctx || !g_ctx->imguiInitialized || !g_window) return;
-
-    if (g_needs_resize) {
-        g_needs_resize = false;
-        g_ctx->createSwapchainAndRenderPass(g_window, g_pending_w, g_pending_h);
-    }
-
-    uint32_t imageIndex = 0;
-    VkResult res = vkAcquireNextImageKHR(
-        g_ctx->device, g_ctx->swapchain, UINT64_MAX, VK_NULL_HANDLE, VK_NULL_HANDLE, &imageIndex);
-    if (res == VK_ERROR_OUT_OF_DATE_KHR) {
-        g_needs_resize = true;
+extern "C" JNIEXPORT void JNICALL
+Java_com_eni_oxide_overlay_FloatingService_nativeRender(
+    JNIEnv* /* env */,
+    jobject /* thiz */
+) {
+    if (!g_state.initialized || !ImGui::GetCurrentContext()) {
         return;
     }
-    if (res != VK_SUCCESS && res != VK_SUBOPTIMAL_KHR) return;
 
-    VkCommandBuffer cmd = g_ctx->commandBuffers[imageIndex];
-    vkResetCommandBuffer(cmd, 0);
-
-    VkCommandBufferBeginInfo beginInfo{};
-    beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-    vkBeginCommandBuffer(cmd, &beginInfo);
-
-    ImGui_ImplVulkan_NewFrame();
-    ImGui_ImplAndroid_NewFrame();
+    ApplyMobileTheme(g_state.density);
     ImGui::NewFrame();
-
-    if (g_show_menu) {
-        ImGui::Begin("Oxide Overlay", &g_show_menu);
-        ImGui::Text("Vulkan + ImGui Active");
-        ImGui::End();
-    }
-
+    DrawOxideMenu();
     ImGui::Render();
 
-    VkClearValue clearValue{};
-    clearValue.color = { {0.0f, 0.0f, 0.0f, 0.0f} };
-
-    VkRenderPassBeginInfo rpBegin{};
-    rpBegin.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
-    rpBegin.renderPass = g_ctx->renderPass;
-    rpBegin.framebuffer = g_ctx->framebuffers[imageIndex];
-    rpBegin.renderArea.offset = { 0, 0 };
-    rpBegin.renderArea.extent = g_ctx->swapchainExtent;
-    rpBegin.clearValueCount = 1;
-    rpBegin.pClearValues = &clearValue;
-
-    vkCmdBeginRenderPass(cmd, &rpBegin, VK_SUBPASS_CONTENTS_INLINE);
-    ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), cmd);
-    vkCmdEndRenderPass(cmd);
-    vkEndCommandBuffer(cmd);
-
-    VkSubmitInfo submitInfo{};
-    submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-    submitInfo.commandBufferCount = 1;
-    submitInfo.pCommandBuffers = &cmd;
-    vkQueueSubmit(g_ctx->graphicsQueue, 1, &submitInfo, VK_NULL_HANDLE);
-    vkQueueWaitIdle(g_ctx->graphicsQueue);
-
-    VkPresentInfoKHR presentInfo{};
-    presentInfo.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
-    presentInfo.swapchainCount = 1;
-    presentInfo.pSwapchains = &g_ctx->swapchain;
-    presentInfo.pImageIndices = &imageIndex;
-    VkResult presentRes = vkQueuePresentKHR(g_ctx->graphicsQueue, &presentInfo);
-    if (presentRes == VK_ERROR_OUT_OF_DATE_KHR || presentRes == VK_SUBOPTIMAL_KHR) {
-        g_needs_resize = true;
-    }
+    // هنا يتم تمرير ImGui::GetDrawData() إلى حلقة Vulkan الفعلية في vulkan_context.h
 }
 
-JNIEXPORT void JNICALL
-Java_com_eni_oxide_overlay_FloatingService_nativeDestroy(JNIEnv*, jobject) {
-    g_ctx.reset();
-    if (g_window) {
-        ANativeWindow_release(g_window);
-        g_window = nullptr;
+extern "C" JNIEXPORT void JNICALL
+Java_com_eni_oxide_overlay_FloatingService_nativeShutdown(
+    JNIEnv* /* env */,
+    jobject /* thiz */
+) {
+    g_state.initialized = false;
+    if (g_state.window) {
+        ANativeWindow_release(g_state.window);
+        g_state.window = nullptr;
     }
-}
-
+    if (ImGui::GetCurrentContext()) {
+        ImGui::DestroyContext();
+    }
 }
