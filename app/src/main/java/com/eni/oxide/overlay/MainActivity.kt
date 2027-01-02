@@ -101,8 +101,8 @@ class MainActivity : Activity() {
             return
         }
 
-        OverlayStateStore.menuVisible = true
-        OverlayStateStore.aimQuickButtonEnabled = true
+        OverlayStateStore.setMenuVisible(true)
+        OverlayStateStore.setAimQuickButton(true)
 
         val intent = Intent(this, FloatingService::class.java)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
