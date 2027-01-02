@@ -48,6 +48,9 @@ class OverlayManager(
     private var aimButtonView: View? = null
     private var aimButtonParams: WindowManager.LayoutParams? = null
 
+    private var isMenuMinimized = false
+    private var menuWidthPx = 0
+
     private var nativeReady = false
     private var destroyed = false
 
@@ -168,23 +171,28 @@ class OverlayManager(
         if (destroyed || menuView != null) return
 
         val metrics = context.resources.displayMetrics
-        val width = (metrics.widthPixels * 0.90f).toInt().coerceAtLeast(dp(280))
-        val height = WindowManager.LayoutParams.WRAP_CONTENT
+        val minWidth = dp(240)
+        val maxWidth = (metrics.widthPixels * 0.94f).toInt().coerceAtLeast(minWidth)
+        if (menuWidthPx <= 0) {
+            menuWidthPx = (metrics.widthPixels * 0.85f).toInt().coerceIn(minWidth, maxWidth)
+        }
 
         val params = WindowManager.LayoutParams(
-            width,
-            height,
+            if (isMenuMinimized) WindowManager.LayoutParams.WRAP_CONTENT else menuWidthPx,
+            WindowManager.LayoutParams.WRAP_CONTENT,
             overlayType(),
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply {
-            gravity = Gravity.CENTER
+            gravity = Gravity.TOP or Gravity.START
+            x = dp(18)
+            y = dp(90)
         }
 
         val container = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(16), dp(16), dp(16))
+            setPadding(dp(14), dp(12), dp(14), dp(12))
             background = GradientDrawable().apply {
                 setColor(Color.parseColor("#F210141C"))
                 cornerRadius = dp(14).toFloat()
@@ -197,14 +205,29 @@ class OverlayManager(
         }
 
         val title = TextView(context).apply {
-            text = "Oxide Mod Menu (Vulkan Safe Mode)"
-            textSize = 16f
+            text = if (isMenuMinimized) "Oxide" else "Oxide Mod Menu"
+            textSize = 15f
             setTextColor(Color.WHITE)
+            setPadding(0, 0, dp(8), 0)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+
+        val toggleSizeBtn = Button(context).apply {
+            text = if (isMenuMinimized) "+" else "-"
+            minWidth = 0
+            minimumWidth = 0
+            setPadding(dp(10), dp(4), dp(10), dp(4))
+            setOnClickListener {
+                isMenuMinimized = !isMenuMinimized
+                rebuildMenuWindow()
+            }
         }
 
         val hideBtn = Button(context).apply {
             text = "إخفاء"
+            minWidth = 0
+            minimumWidth = 0
+            setPadding(dp(10), dp(4), dp(10), dp(4))
             setOnClickListener {
                 OverlayStateStore.menuVisible = false
                 removeMenuWindow()
@@ -213,81 +236,168 @@ class OverlayManager(
 
         val stopBtn = Button(context).apply {
             text = "إيقاف"
+            minWidth = 0
+            minimumWidth = 0
+            setPadding(dp(10), dp(4), dp(10), dp(4))
             setOnClickListener { onRequestStopService() }
         }
 
         header.addView(title)
-        header.addView(hideBtn)
-        header.addView(stopBtn)
-
-        val nativeStatus = TextView(context).apply {
-            text = when {
-                nativeDisabledByCrash -> "Native: معطّل مؤقتًا بعد خطأ"
-                nativeLoaded -> "Native: محمّل (وضع آمن بدون Surface)"
-                else -> "Native: غير محمّل"
-            }
-            textSize = 12f
-            setTextColor(Color.parseColor("#90CAF9"))
-            setPadding(0, dp(8), 0, dp(8))
+        header.addView(toggleSizeBtn)
+        if (!isMenuMinimized) {
+            header.addView(hideBtn)
+            header.addView(stopBtn)
         }
 
-        val aimSwitch = Switch(context).apply {
-            text = "AimBot (زر مستقل)"
-            isChecked = OverlayStateStore.aimBotEnabled
-            setTextColor(Color.WHITE)
-            setOnCheckedChangeListener { _, isChecked -> OverlayStateStore.setAimBot(isChecked) }
-        }
+        var dragStartX = 0
+        var dragStartY = 0
+        var touchDownX = 0f
+        var touchDownY = 0f
 
-        val quickBtnSwitch = Switch(context).apply {
-            text = "إظهار زر AIM العائم"
-            isChecked = OverlayStateStore.aimQuickButtonEnabled
-            setTextColor(Color.WHITE)
-            setOnCheckedChangeListener { _, isChecked ->
-                OverlayStateStore.aimQuickButtonEnabled = isChecked
-                if (isChecked) showAimQuickButton() else removeAimQuickButton()
-            }
-        }
-
-        val espSwitch = Switch(context).apply {
-            text = "ESP Overlay"
-            isChecked = OverlayStateStore.espEnabled
-            setTextColor(Color.WHITE)
-            setOnCheckedChangeListener { _, isChecked -> OverlayStateStore.setEsp(isChecked) }
-        }
-
-        val fovLabel = TextView(context).apply {
-            text = "FOV: ${OverlayStateStore.fov.toInt()}"
-            setTextColor(Color.LTGRAY)
-            setPadding(0, dp(8), 0, dp(4))
-        }
-
-        val fovSeek = SeekBar(context).apply {
-            max = 80
-            progress = (OverlayStateStore.fov - 60f).toInt().coerceIn(0, 80)
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-                    val value = 60f + progress
-                    OverlayStateStore.updateFov(value)
-                    fovLabel.text = "FOV: ${value.toInt()}"
+        header.setOnTouchListener { _, event ->
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    dragStartX = params.x
+                    dragStartY = params.y
+                    touchDownX = event.rawX
+                    touchDownY = event.rawY
+                    true
                 }
-                override fun onStartTrackingTouch(seekBar: SeekBar?) {}
-                override fun onStopTrackingTouch(seekBar: SeekBar?) {}
-            })
+                MotionEvent.ACTION_MOVE -> {
+                    params.x = (dragStartX + (event.rawX - touchDownX).toInt())
+                        .coerceIn(0, (metrics.widthPixels - dp(120)).coerceAtLeast(0))
+                    params.y = (dragStartY + (event.rawY - touchDownY).toInt())
+                        .coerceIn(0, (metrics.heightPixels - dp(80)).coerceAtLeast(0))
+                    safeUpdateView(container, params)
+                    true
+                }
+                else -> false
+            }
         }
 
         container.addView(header)
-        container.addView(nativeStatus)
-        container.addView(aimSwitch)
-        container.addView(quickBtnSwitch)
-        container.addView(espSwitch)
-        container.addView(fovLabel)
-        container.addView(fovSeek)
+
+        if (!isMenuMinimized) {
+            val nativeStatus = TextView(context).apply {
+                text = when {
+                    nativeDisabledByCrash -> "Native: معطّل مؤقتًا بعد خطأ"
+                    nativeLoaded -> "Native: محمّل (Vulkan Safe Mode)"
+                    else -> "Native: غير محمّل"
+                }
+                textSize = 12f
+                setTextColor(Color.parseColor("#90CAF9"))
+                setPadding(0, dp(8), 0, dp(8))
+            }
+
+            val aimSwitch = Switch(context).apply {
+                text = "AimBot (زر مستقل)"
+                isChecked = OverlayStateStore.aimBotEnabled
+                setTextColor(Color.WHITE)
+                setOnCheckedChangeListener { _, isChecked -> OverlayStateStore.setAimBot(isChecked) }
+            }
+
+            val quickBtnSwitch = Switch(context).apply {
+                text = "إظهار زر AIM العائم"
+                isChecked = OverlayStateStore.aimQuickButtonEnabled
+                setTextColor(Color.WHITE)
+                setOnCheckedChangeListener { _, isChecked ->
+                    OverlayStateStore.aimQuickButtonEnabled = isChecked
+                    if (isChecked) showAimQuickButton() else removeAimQuickButton()
+                }
+            }
+
+            val espSwitch = Switch(context).apply {
+                text = "ESP Overlay"
+                isChecked = OverlayStateStore.espEnabled
+                setTextColor(Color.WHITE)
+                setOnCheckedChangeListener { _, isChecked -> OverlayStateStore.setEsp(isChecked) }
+            }
+
+            val fovLabel = TextView(context).apply {
+                text = "FOV: ${OverlayStateStore.fov.toInt()}"
+                setTextColor(Color.LTGRAY)
+                setPadding(0, dp(8), 0, dp(4))
+            }
+
+            val fovSeek = SeekBar(context).apply {
+                max = 80
+                progress = (OverlayStateStore.fov - 60f).toInt().coerceIn(0, 80)
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                        val value = 60f + progress
+                        OverlayStateStore.updateFov(value)
+                        fovLabel.text = "FOV: ${value.toInt()}"
+                    }
+                    override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+                    override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+                })
+            }
+
+            val resizeBar = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.END or Gravity.CENTER_VERTICAL
+                setPadding(0, dp(8), 0, 0)
+            }
+
+            val resizeHandle = TextView(context).apply {
+                text = "⤡ سحب لتغيير العرض"
+                textSize = 12f
+                setTextColor(Color.parseColor("#B0BEC5"))
+                setPadding(dp(10), dp(6), dp(6), dp(4))
+            }
+
+            var resizeStartWidth = menuWidthPx
+            var resizeDownX = 0f
+
+            resizeHandle.setOnTouchListener { _, event ->
+                when (event.action) {
+                    MotionEvent.ACTION_DOWN -> {
+                        resizeStartWidth = params.width
+                        resizeDownX = event.rawX
+                        true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        val deltaX = (event.rawX - resizeDownX).toInt()
+                        val newWidth = (resizeStartWidth + deltaX).coerceIn(minWidth, maxWidth)
+                        menuWidthPx = newWidth
+                        params.width = newWidth
+                        safeUpdateView(container, params)
+                        true
+                    }
+                    else -> false
+                }
+            }
+
+            resizeBar.addView(resizeHandle)
+
+            container.addView(nativeStatus)
+            container.addView(aimSwitch)
+            container.addView(quickBtnSwitch)
+            container.addView(espSwitch)
+            container.addView(fovLabel)
+            container.addView(fovSeek)
+            container.addView(resizeBar)
+        }
 
         menuView = container
         menuParams = params
         safeAddView(container, params)
         nativeReady = nativeLoaded && !nativeDisabledByCrash
         syncStateToNative()
+    }
+
+    private fun rebuildMenuWindow() {
+        val prevX = menuParams?.x ?: dp(18)
+        val prevY = menuParams?.y ?: dp(90)
+        removeMenuWindow()
+        showMenuWindow()
+        val currentView = menuView
+        val currentParams = menuParams
+        if (currentView != null && currentParams != null) {
+            currentParams.x = prevX
+            currentParams.y = prevY
+            safeUpdateView(currentView, currentParams)
+        }
     }
 
     private fun syncStateToNative() {
