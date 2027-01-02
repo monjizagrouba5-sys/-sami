@@ -51,7 +51,6 @@ class OverlayManager(
     private var aimButtonView: View? = null
     private var aimButtonParams: WindowManager.LayoutParams? = null
 
-    private var isMenuMinimized = false
     private var menuWidthPx = 0
     private var lastMenuX = -1
     private var lastMenuY = -1
@@ -92,6 +91,8 @@ class OverlayManager(
         if (destroyed) return
         if (OverlayStateStore.aimQuickButtonEnabled) {
             showAimQuickButton()
+        } else {
+            removeAimQuickButton()
         }
         if (OverlayStateStore.menuVisible) {
             showMenuWindow()
@@ -238,7 +239,7 @@ class OverlayManager(
                 }
                 MotionEvent.ACTION_UP -> {
                     if (!moved) {
-                        OverlayStateStore.menuVisible = true
+                        OverlayStateStore.setMenuVisible(true)
                         removeMenuBubble()
                         showMenuWindow()
                     }
@@ -265,8 +266,10 @@ class OverlayManager(
             menuWidthPx = (metrics.widthPixels * 0.85f).toInt().coerceIn(minWidth, maxWidth)
         }
 
+        val isMinimized = OverlayStateStore.menuMinimized
+
         val params = WindowManager.LayoutParams(
-            if (isMenuMinimized) WindowManager.LayoutParams.WRAP_CONTENT else menuWidthPx,
+            if (isMinimized) WindowManager.LayoutParams.WRAP_CONTENT else menuWidthPx,
             WindowManager.LayoutParams.WRAP_CONTENT,
             overlayType(),
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
@@ -293,7 +296,7 @@ class OverlayManager(
         }
 
         val title = TextView(context).apply {
-            text = if (isMenuMinimized) "Oxide" else "Oxide Mod Menu"
+            text = if (isMinimized) "Oxide" else "Oxide Mod Menu"
             textSize = 15f
             setTextColor(Color.WHITE)
             setPadding(0, 0, dp(8), 0)
@@ -301,12 +304,12 @@ class OverlayManager(
         }
 
         val toggleSizeBtn = Button(context).apply {
-            text = if (isMenuMinimized) "+" else "-"
+            text = if (isMinimized) "+" else "-"
             minWidth = 0
             minimumWidth = 0
             setPadding(dp(10), dp(4), dp(10), dp(4))
             setOnClickListener {
-                isMenuMinimized = !isMenuMinimized
+                OverlayStateStore.setMenuMinimized(!OverlayStateStore.menuMinimized)
                 rebuildMenuWindow()
             }
         }
@@ -317,7 +320,7 @@ class OverlayManager(
             minimumWidth = 0
             setPadding(dp(10), dp(4), dp(10), dp(4))
             setOnClickListener {
-                OverlayStateStore.menuVisible = false
+                OverlayStateStore.setMenuVisible(false)
                 lastMenuX = params.x
                 lastMenuY = params.y
                 removeMenuWindow()
@@ -335,7 +338,7 @@ class OverlayManager(
 
         header.addView(title)
         header.addView(toggleSizeBtn)
-        if (!isMenuMinimized) {
+        if (!isMinimized) {
             header.addView(hideToBubbleBtn)
             header.addView(stopBtn)
         }
@@ -370,7 +373,7 @@ class OverlayManager(
 
         container.addView(header)
 
-        if (!isMenuMinimized) {
+        if (!isMinimized) {
             val nativeStatus = TextView(context).apply {
                 text = when {
                     nativeDisabledByCrash -> "Native: معطّل مؤقتًا بعد خطأ"
@@ -394,7 +397,7 @@ class OverlayManager(
                 isChecked = OverlayStateStore.aimQuickButtonEnabled
                 setTextColor(Color.WHITE)
                 setOnCheckedChangeListener { _, isChecked ->
-                    OverlayStateStore.aimQuickButtonEnabled = isChecked
+                    OverlayStateStore.setAimQuickButton(isChecked)
                     if (isChecked) showAimQuickButton() else removeAimQuickButton()
                 }
             }
@@ -567,6 +570,3 @@ class OverlayManager(
         menuBubbleView = null
         menuBubbleParams = null
     }
-
-    private fun removeAimQuickButton() {
-        aimButtonView?.let { safeRemoveVi
