@@ -45,11 +45,18 @@ class OverlayManager(
 
     private var menuView: View? = null
     private var menuParams: WindowManager.LayoutParams? = null
+    private var menuBubbleView: View? = null
+    private var menuBubbleParams: WindowManager.LayoutParams? = null
+
     private var aimButtonView: View? = null
     private var aimButtonParams: WindowManager.LayoutParams? = null
 
     private var isMenuMinimized = false
     private var menuWidthPx = 0
+    private var lastMenuX = -1
+    private var lastMenuY = -1
+    private var lastBubbleX = -1
+    private var lastBubbleY = -1
 
     private var nativeReady = false
     private var destroyed = false
@@ -88,6 +95,8 @@ class OverlayManager(
         }
         if (OverlayStateStore.menuVisible) {
             showMenuWindow()
+        } else {
+            showMenuBubble()
         }
     }
 
@@ -104,7 +113,7 @@ class OverlayManager(
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             x = dp(16)
-            y = dp(180)
+            y = dp(240)
         }
 
         val btn = TextView(context).apply {
@@ -167,12 +176,91 @@ class OverlayManager(
         }
     }
 
+    fun showMenuBubble() {
+        if (destroyed || menuBubbleView != null) return
+
+        val sizePx = dp(54)
+        val metrics = context.resources.displayMetrics
+        val defaultX = (metrics.widthPixels - sizePx - dp(16)).coerceAtLeast(dp(8))
+        val defaultY = dp(120)
+
+        val params = WindowManager.LayoutParams(
+            sizePx,
+            sizePx,
+            overlayType(),
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = if (lastBubbleX >= 0) lastBubbleX else defaultX
+            y = if (lastBubbleY >= 0) lastBubbleY else defaultY
+        }
+
+        val bubble = TextView(context).apply {
+            text = "OX"
+            textSize = 14f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#F01565C0"))
+                setStroke(dp(2), Color.parseColor("#90CAF9"))
+            }
+        }
+
+        var initialX = 0
+        var initialY = 0
+        var downX = 0f
+        var downY = 0f
+        var moved = false
+
+        bubble.setOnTouchListener { _, event ->
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    initialX = params.x
+                    initialY = params.y
+                    downX = event.rawX
+                    downY = event.rawY
+                    moved = false
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = (event.rawX - downX).toInt()
+                    val dy = (event.rawY - downY).toInt()
+                    if (abs(dx) > dp(6) || abs(dy) > dp(6)) moved = true
+                    params.x = (initialX + dx).coerceIn(0, (metrics.widthPixels - sizePx).coerceAtLeast(0))
+                    params.y = (initialY + dy).coerceIn(0, (metrics.heightPixels - sizePx).coerceAtLeast(0))
+                    lastBubbleX = params.x
+                    lastBubbleY = params.y
+                    safeUpdateView(bubble, params)
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (!moved) {
+                        OverlayStateStore.menuVisible = true
+                        removeMenuBubble()
+                        showMenuWindow()
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+
+        menuBubbleView = bubble
+        menuBubbleParams = params
+        safeAddView(bubble, params)
+    }
+
     fun showMenuWindow() {
-        if (destroyed || menuView != null) return
+        if (destroyed) return
+        removeMenuBubble()
+        if (menuView != null) return
 
         val metrics = context.resources.displayMetrics
-        val minWidth = dp(240)
-        val maxWidth = (metrics.widthPixels * 0.94f).toInt().coerceAtLeast(minWidth)
+        val minWidth = dp(230)
+        val maxWidth = (metrics.widthPixels * 0.95f).toInt().coerceAtLeast(minWidth)
         if (menuWidthPx <= 0) {
             menuWidthPx = (metrics.widthPixels * 0.85f).toInt().coerceIn(minWidth, maxWidth)
         }
@@ -186,8 +274,8 @@ class OverlayManager(
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = dp(18)
-            y = dp(90)
+            x = if (lastMenuX >= 0) lastMenuX else dp(18)
+            y = if (lastMenuY >= 0) lastMenuY else dp(90)
         }
 
         val container = LinearLayout(context).apply {
@@ -223,14 +311,17 @@ class OverlayManager(
             }
         }
 
-        val hideBtn = Button(context).apply {
-            text = "إخفاء"
+        val hideToBubbleBtn = Button(context).apply {
+            text = "كرة"
             minWidth = 0
             minimumWidth = 0
             setPadding(dp(10), dp(4), dp(10), dp(4))
             setOnClickListener {
                 OverlayStateStore.menuVisible = false
+                lastMenuX = params.x
+                lastMenuY = params.y
                 removeMenuWindow()
+                showMenuBubble()
             }
         }
 
@@ -245,7 +336,7 @@ class OverlayManager(
         header.addView(title)
         header.addView(toggleSizeBtn)
         if (!isMenuMinimized) {
-            header.addView(hideBtn)
+            header.addView(hideToBubbleBtn)
             header.addView(stopBtn)
         }
 
@@ -268,6 +359,8 @@ class OverlayManager(
                         .coerceIn(0, (metrics.widthPixels - dp(120)).coerceAtLeast(0))
                     params.y = (dragStartY + (event.rawY - touchDownY).toInt())
                         .coerceIn(0, (metrics.heightPixels - dp(80)).coerceAtLeast(0))
+                    lastMenuX = params.x
+                    lastMenuY = params.y
                     safeUpdateView(container, params)
                     true
                 }
@@ -333,17 +426,43 @@ class OverlayManager(
                 })
             }
 
-            val resizeBar = LinearLayout(context).apply {
+            val resizeControls = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.END or Gravity.CENTER_VERTICAL
+                gravity = Gravity.CENTER_VERTICAL
                 setPadding(0, dp(8), 0, 0)
             }
 
+            val shrinkBtn = Button(context).apply {
+                text = "تصغير عرض"
+                minWidth = 0
+                minimumWidth = 0
+                setPadding(dp(10), dp(4), dp(10), dp(4))
+                setOnClickListener {
+                    menuWidthPx = (menuWidthPx - dp(40)).coerceIn(minWidth, maxWidth)
+                    params.width = menuWidthPx
+                    safeUpdateView(container, params)
+                }
+            }
+
+            val expandBtn = Button(context).apply {
+                text = "تكبير عرض"
+                minWidth = 0
+                minimumWidth = 0
+                setPadding(dp(10), dp(4), dp(10), dp(4))
+                setOnClickListener {
+                    menuWidthPx = (menuWidthPx + dp(40)).coerceIn(minWidth, maxWidth)
+                    params.width = menuWidthPx
+                    safeUpdateView(container, params)
+                }
+            }
+
             val resizeHandle = TextView(context).apply {
-                text = "⤡ سحب لتغيير العرض"
+                text = "⤡ سحب"
                 textSize = 12f
+                gravity = Gravity.END
                 setTextColor(Color.parseColor("#B0BEC5"))
-                setPadding(dp(10), dp(6), dp(6), dp(4))
+                setPadding(dp(8), dp(6), dp(4), dp(4))
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             }
 
             var resizeStartWidth = menuWidthPx
@@ -368,7 +487,9 @@ class OverlayManager(
                 }
             }
 
-            resizeBar.addView(resizeHandle)
+            resizeControls.addView(shrinkBtn)
+            resizeControls.addView(expandBtn)
+            resizeControls.addView(resizeHandle)
 
             container.addView(nativeStatus)
             container.addView(aimSwitch)
@@ -376,7 +497,7 @@ class OverlayManager(
             container.addView(espSwitch)
             container.addView(fovLabel)
             container.addView(fovSeek)
-            container.addView(resizeBar)
+            container.addView(resizeControls)
         }
 
         menuView = container
@@ -389,15 +510,10 @@ class OverlayManager(
     private fun rebuildMenuWindow() {
         val prevX = menuParams?.x ?: dp(18)
         val prevY = menuParams?.y ?: dp(90)
+        lastMenuX = prevX
+        lastMenuY = prevY
         removeMenuWindow()
         showMenuWindow()
-        val currentView = menuView
-        val currentParams = menuParams
-        if (currentView != null && currentParams != null) {
-            currentParams.x = prevX
-            currentParams.y = prevY
-            safeUpdateView(currentView, currentParams)
-        }
     }
 
     private fun syncStateToNative() {
@@ -446,28 +562,11 @@ class OverlayManager(
         nativeReady = false
     }
 
+    private fun removeMenuBubble() {
+        menuBubbleView?.let { safeRemoveView(it) }
+        menuBubbleView = null
+        menuBubbleParams = null
+    }
+
     private fun removeAimQuickButton() {
-        aimButtonView?.let { safeRemoveView(it) }
-        aimButtonView = null
-        aimButtonParams = null
-    }
-
-    private fun safeRemoveView(view: View) {
-        try {
-            if (view.isAttachedToWindow) {
-                windowManager.removeViewImmediate(view)
-            } else {
-                windowManager.removeView(view)
-            }
-        } catch (_: Throwable) {
-        }
-    }
-
-    fun destroyAll() {
-        destroyed = true
-        OverlayStateStore.removeListener(stateListener)
-        mainHandler.removeCallbacksAndMessages(null)
-        removeMenuWindow()
-        removeAimQuickButton()
-    }
-}
+        aimButtonView?.let { safeRemoveVi
